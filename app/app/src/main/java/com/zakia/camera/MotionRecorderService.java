@@ -192,6 +192,7 @@ public class MotionRecorderService extends Service {
             if (now - w.recordStart >= CLIP_MS) {
                 w.recording = false;
                 w.lastClipEnd = now;
+                w.detector.reset(); // la nouvelle position devient la référence
                 saveAndUpload(w);
             }
         }
