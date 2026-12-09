@@ -127,7 +127,7 @@
                 android:minWidth="0dp"
                 android:padding="2dp"
                 android:layout_marginEnd="2dp"
-                android:textSize="12sp"
+                android:textSize="14sp"
                 android:text="◀" />
 
             <Button
@@ -138,7 +138,7 @@
                 android:minWidth="0dp"
                 android:padding="2dp"
                 android:layout_marginEnd="2dp"
-                android:textSize="12sp"
+                android:textSize="14sp"
                 android:text="▲" />
 
             <Button
@@ -149,7 +149,7 @@
                 android:minWidth="0dp"
                 android:padding="2dp"
                 android:layout_marginEnd="2dp"
-                android:textSize="12sp"
+                android:textSize="14sp"
                 android:text="▼" />
 
             <Button
@@ -159,41 +159,47 @@
                 android:layout_height="44dp"
                 android:minWidth="0dp"
                 android:padding="2dp"
-                android:layout_marginEnd="2dp"
-                android:textSize="12sp"
+                android:textSize="14sp"
                 android:text="▶" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:layout_marginTop="4dp">
 
             <Button
                 android:id="@+id/btn_zoom_in"
                 android:layout_width="0dp"
                 android:layout_weight="1"
-                android:layout_height="44dp"
-                android:minWidth="0dp"
-                android:padding="2dp"
-                android:layout_marginEnd="2dp"
-                android:textSize="11sp"
-                android:text="Zoom+" />
-
-            <Button
-                android:id="@+id/btn_center"
-                android:layout_width="0dp"
-                android:layout_weight="1"
-                android:layout_height="44dp"
+                android:layout_height="40dp"
                 android:minWidth="0dp"
                 android:padding="2dp"
                 android:layout_marginEnd="2dp"
                 android:textSize="12sp"
-                android:text="🎯" />
+                android:text="Zoom+" />
 
             <Button
                 android:id="@+id/btn_zoom_out"
                 android:layout_width="0dp"
                 android:layout_weight="1"
-                android:layout_height="44dp"
+                android:layout_height="40dp"
                 android:minWidth="0dp"
                 android:padding="2dp"
-                android:textSize="11sp"
+                android:layout_marginEnd="2dp"
+                android:textSize="12sp"
                 android:text="Zoom-" />
+
+            <Button
+                android:id="@+id/btn_center"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:layout_height="40dp"
+                android:minWidth="0dp"
+                android:padding="2dp"
+                android:textSize="12sp"
+                android:text="🎯 Centre" />
         </LinearLayout>
     </LinearLayout>
 </FrameLayout>

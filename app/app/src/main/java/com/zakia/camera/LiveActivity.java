@@ -219,25 +219,27 @@ public class LiveActivity extends AppCompatActivity {
     }
 
     /**
-     * COMMANDE PTZ CUSTOM 20553 — exactement YSxLite cmdPtzSet :
-     * CmdPack.PackCustCmd(20553, PtzCtrlBean) → en-tête {01 0A, cmd, len+4, FF FF}
-     * + charge {type, param, value} en gros-boutiste.
+     * COMMANDE PTZ CUSTOM 20553 — fidèle à YSxLite PackCustCmd :
+     * en-tête de 12 OCTETS {01 0A, cmd, len+4, FF FF, 00 00 00 00}
+     * + charge {type, param, value} en gros-boutiste = 24 octets au total.
+     * (Mon ancien paquet de 20 octets — en-tête 8 — était rejeté par la caméra !)
      */
     private void cmdPtzSet(int type, int param, int value) {
         if (!connected) return;
         new Thread(() -> {
             try {
-                byte[] pkt = new byte[20];
+                byte[] pkt = new byte[24];
                 pkt[0] = 0x01; pkt[1] = 0x0A;                 // CustCmdStart
                 pkt[2] = (byte) (20553 >> 8);                 // commande 20553
                 pkt[3] = (byte) 20553;
-                pkt[4] = 0x00; pkt[5] = 0x10;                 // longueur 12+4
+                pkt[4] = 0x00; pkt[5] = 0x10;                 // longueur charge 12+4
                 pkt[6] = (byte) 0xFF; pkt[7] = (byte) 0xFF;  // destinataire
-                putIntBE(pkt, 8, type);
-                putIntBE(pkt, 12, param);
-                putIntBE(pkt, 16, value);
+                pkt[8] = 0; pkt[9] = 0; pkt[10] = 0; pkt[11] = 0; // fin d'en-tête (12 octets !)
+                putIntBE(pkt, 12, type);
+                putIntBE(pkt, 16, param);
+                putIntBE(pkt, 20, value);
                 IlnkApiMgr.CustCmdSend(uid, sessionOf(), pkt);
-                Log.d(TAG, "PTZ type=" + type + " param=" + param + " value=" + value);
+                Log.d(TAG, "PTZ type=" + type + " param=" + param + " value=" + value + " (24 octets)");
             } catch (Throwable t) {
                 Log.e(TAG, "PTZ impossible", t);
             }
@@ -250,36 +252,24 @@ public class LiveActivity extends AppCompatActivity {
     }
 
     /** Lampe de la caméra — COMMANDE CUSTOM 20591 (cmdDevIndicatorSet d'YSxLite).
-     *  En-tête {01 0A, cmd, len+4, FF FF} + valeur en PETIT-boutiste (PackInteger
-     *  fait byteReverse — contrairement au PTZ qui reste en gros-boutiste).
-     *  Charge : 4 octets seulement (fidèle à YSxLite). */
+     *  En-tête de 12 OCTETS {01 0A, cmd, len+4, FF FF, 00 00 00 00} + valeur
+     *  en PETIT-boutiste (PackInteger fait byteReverse) = 16 octets au total. */
     private void cmdLamp(boolean on) {
         if (!connected) return;
         new Thread(() -> {
             try {
-                byte[] pkt = new byte[12];
+                byte[] pkt = new byte[16];
                 pkt[0] = 0x01; pkt[1] = 0x0A;
                 pkt[2] = (byte) (20591 >> 8); pkt[3] = (byte) 20591;
-                pkt[4] = 0x00; pkt[5] = 0x08;   // longueur 4 + 4
+                pkt[4] = 0x00; pkt[5] = 0x08;   // longueur charge 4+4
                 pkt[6] = (byte) 0xFF; pkt[7] = (byte) 0xFF;
+                pkt[8] = 0; pkt[9] = 0; pkt[10] = 0; pkt[11] = 0; // fin d'en-tête (12 octets !)
                 int v = on ? 1 : 0;
                 // PackInteger = byteReverse(intToByteArray1) → PETIT-boutiste
-                pkt[8] = (byte) v; pkt[9] = (byte) (v >> 8);
-                pkt[10] = (byte) (v >> 16); pkt[11] = (byte) (v >> 24);
+                pkt[12] = (byte) v; pkt[13] = (byte) (v >> 8);
+                pkt[14] = (byte) (v >> 16); pkt[15] = (byte) (v >> 24);
                 IlnkApiMgr.CustCmdSend(uid, sessionOf(), pkt);
-                Log.d(TAG, "Lampe ON/OFF (4B) envoyée");
-                // VARIANTE 2 : charge 12 octets en GROS-boutiste (comme le PTZ) —
-                // certains firmwares n'acceptent que ce format
-                byte[] pkt2 = new byte[20];
-                pkt2[0] = 0x01; pkt2[1] = 0x0A;
-                pkt2[2] = (byte) (20591 >> 8); pkt2[3] = (byte) 20591;
-                pkt2[4] = 0x00; pkt2[5] = 0x10;   // 12 + 4
-                pkt2[6] = (byte) 0xFF; pkt2[7] = (byte) 0xFF;
-                putIntBE(pkt2, 8, v);             // valeur
-                putIntBE(pkt2, 12, 0);            // réservés (zéros)
-                putIntBE(pkt2, 16, 0);
-                IlnkApiMgr.CustCmdSend(uid, sessionOf(), pkt2);
-                Log.d(TAG, "Lampe ON/OFF (12B) envoyée");
+                Log.d(TAG, "Lampe " + (on ? "ON" : "OFF") + " envoyée (16 octets)");
             } catch (Throwable t) {
                 Log.e(TAG, "Lampe impossible", t);
             }
