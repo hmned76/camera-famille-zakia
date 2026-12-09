@@ -53,14 +53,16 @@ public class LiveActivity extends AppCompatActivity {
     private volatile int mjpgFrames = 0;
     private volatile boolean speakerOn = false;
     private volatile boolean micOn = false;
+    /** Vrai numéro de session de CETTE caméra, capturé sur l'événement status=10. */
+    private volatile int liveSit = -1;
     private float zoomLevel = 1f;
     private final Object decHandle = new Object();
     private File snapshotDir;
-    private int snapshotIndex = 0;
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private ZakiaApp.SdkVideoListener videoListener;
-    private Thread videoWatchdog;
+    private ZakiaApp.SdkEventListener sessionListener;
+    private Thread videoKeeper;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -81,6 +83,18 @@ public class LiveActivity extends AppCompatActivity {
 
         snapshotDir = getExternalFilesDir("snapshots");
         if (snapshotDir != null && !snapshotDir.exists()) snapshotDir.mkdirs();
+
+        // capter le VRAI numéro de session de cette caméra : l'événement
+        // status=10 le transporte — c'est la seule source fiable (sit≠0 souvent !)
+        sessionListener = (devId, session, type, buf, len) -> {
+            if (type == 0 && uid != null && uid.equalsIgnoreCase(devId)
+                    && buf != null && len >= 4) {
+                int s = java.nio.ByteBuffer.wrap(buf)
+                        .order(java.nio.ByteOrder.LITTLE_ENDIAN).getInt();
+                if (s == 10 && session >= 0) liveSit = session;
+            }
+        };
+        ZakiaApp.addListener(sessionListener);
 
         wireControls();
         connectAndStartVideo();
@@ -113,7 +127,7 @@ public class LiveActivity extends AppCompatActivity {
         qualityBtn.setOnClickListener(v -> {
             qualityIndex = (qualityIndex + 1) % QUALITY_CODES.length;
             qualityBtn.setText(QUALITY_NAMES[qualityIndex]);
-            sendVideoStart();
+            requestVideo();
             toast("Qualité : " + QUALITY_NAMES[qualityIndex]);
         });
 
@@ -273,8 +287,14 @@ public class LiveActivity extends AppCompatActivity {
         }));
     }
 
-    private int sessionOf() { return StatusBridge.sessionFor(uid); }
+    private int sessionOf() {
+        // le sit capté sur l'événement status=10 de CETTE caméra est le bon
+        if (liveSit >= 0) return liveSit;
+        return StatusBridge.sessionFor(uid);
+    }
 
+    /** Le GARDIEN du flux : un seul thread qui (re)demande le flux tant qu'aucune
+     *  trame n'arrive, et le redemande si l'image se bloque. Auto-réparateur. */
     private void startVideo() {
         if (videoStarted) return;
         videoStarted = true;
@@ -309,25 +329,76 @@ public class LiveActivity extends AppCompatActivity {
                 if (!uid.equalsIgnoreCase(devId) || jpg == null || len <= 0) return;
                 framesReceived++;
                 android.graphics.Bitmap bmp = android.graphics.BitmapFactory.decodeByteArray(jpg, 0, len);
-                if (bmp == null) return;
+                if (bmp == null) return; // trame incomplète : ignorer
                 if (mjpgFrames == 0) {
-                    Log.i(TAG, "Première image MJPEG " + bmp.getWidth() + "x" + bmp.getHeight());
+                    Log.i(TAG, "Première image MJPEG " + bmp.getWidth() + "x" + bmp.getHeight()
+                            + " sit=" + sessionOf());
                     runOnUiThread(() -> status(""));
                 }
                 mjpgFrames++;
-                runOnUiThread(() -> ((ImageView) findViewById(R.id.iv_mjpg)).setImageBitmap(bmp));
+                final android.graphics.Bitmap f = bmp;
+                runOnUiThread(() -> ((ImageView) findViewById(R.id.iv_mjpg)).setImageBitmap(f));
             }
         };
         ZakiaApp.addVideoListener(videoListener);
-        sendVideoStart();
-        startVideoWatchdog();
+
+        videoKeeper = new Thread(() -> {
+            int lastCount = -1;
+            int quietRounds = 0;
+            int stallCount = 0;
+            while (connected && !isFinishing() && !isDestroyed()) {
+                int now = framesReceived;
+                if (now != lastCount) {
+                    // le flux coule
+                    lastCount = now;
+                    quietRounds = 0;
+                    stallCount = 0;
+                } else {
+                    quietRounds++;
+                    if (quietRounds >= 3) { // ~9 s sans nouvelle trame (patience : le MJPEG peut avoir des trous)
+                        quietRounds = 0;
+                        stallCount++;
+                        if (stallCount >= 2) {
+                            // deux blocages d'affilée → la session elle-même est morte :
+                            // reconnexion complète (comme thSessionReStartEx d'YSxLite)
+                            Log.w(TAG, "Flux mort (" + now + " trames) → RECONNEXION de la session");
+                            runOnUiThread(() -> status("Reconnexion à la caméra..."));
+                            StatusBridge.recheck(uid, (u, online, code) -> runOnUiThread(() -> {
+                                if (!online) {
+                                    connected = false;
+                                    status("Caméra injoignable — réessaie plus tard");
+                                    return;
+                                }
+                                liveSit = -1; // nouveau sit possible après reconnexion
+                                initSequence();
+                                requestVideo();
+                            }));
+                            stallCount = 0;
+                        } else {
+                            // simple trou dans le flux : renvoyer SEULEMENT la commande
+                            // vidéo (jamais l'init complète — elle perturbe le flux,
+                            // YSxLite ne renvoie que cmdVideoCtrl dans onVideoLost)
+                            Log.w(TAG, "Flux muet (trames=" + now + ", sit=" + sessionOf()
+                                    + ") → commande vidéo seule");
+                            requestVideo();
+                        }
+                    }
+                }
+                try { Thread.sleep(3000); } catch (InterruptedException e) { return; }
+            }
+        }, "zakia-video-keeper");
+        videoKeeper.start();
+        initSequence();
+        requestVideo();
     }
 
-    /** Séquence d'initialisation YSxLite puis commande de flux avec la qualité choisie. */
-    private void sendVideoStart() {
+    /** Séquence d'initialisation YSxLite — UNE FOIS par connexion (jamais répétée :
+     *  re-envoyer ces requêtes perturbe le flux de la caméra). */
+    private void initSequence() {
         new Thread(() -> {
             try {
                 int sit = sessionOf();
+                if (sit < 0) sit = 0;
                 IlnkApiMgr.AsynCmdSend(uid, sit, 0, 17, null);   // statut appareil
                 Thread.sleep(250);
                 IlnkApiMgr.AsynCmdSend(uid, sit, 1, 5, null);    // paramètres vidéo
@@ -338,35 +409,27 @@ public class LiveActivity extends AppCompatActivity {
                 Thread.sleep(250);
                 IlnkApiMgr.AsynCmdSend(uid, sit, 1, 6, new AV_ParamSetBean(6, 230)); // sortie audio
                 Thread.sleep(400);
+            } catch (Throwable t) {
+                Log.e(TAG, "Initialisation impossible", t);
+            }
+        }, "zakia-video-init").start();
+    }
 
+    /** UNE commande de flux (répétable sans risque) — comme YSxLite onVideoLost. */
+    private void requestVideo() {
+        new Thread(() -> {
+            try {
+                int sit = sessionOf();
+                if (sit < 0) sit = 0;
                 IntegerBean stream = new IntegerBean();
                 stream.setValue(QUALITY_CODES[qualityIndex]);
                 int ret = IlnkApiMgr.SynCmdSend(uid, sit, 1, 0, stream);
-                Log.i(TAG, "Flux qualité=" + QUALITY_NAMES[qualityIndex]
-                        + " (" + QUALITY_CODES[qualityIndex] + ") ret=" + ret + " sit=" + sit);
-                runOnUiThread(() -> status("Flux " + QUALITY_NAMES[qualityIndex]
-                        + " demandé — attente de la première image…"));
+                Log.i(TAG, "Flux " + QUALITY_NAMES[qualityIndex]
+                        + " ret=" + ret + " sit=" + sit);
             } catch (Throwable t) {
-                Log.e(TAG, "Démarrage du flux impossible", t);
+                Log.e(TAG, "Commande flux impossible", t);
             }
-        }, "zakia-video-start").start();
-    }
-
-    /** Surveille le flux : si l'image se bloque > 8 s, redemande le flux. */
-    private void startVideoWatchdog() {
-        videoWatchdog = new Thread(() -> {
-            int last = 0;
-            while (!isFinishing() && !isDestroyed() && connected) {
-                try { Thread.sleep(8000); } catch (InterruptedException e) { return; }
-                int now = framesReceived;
-                if (now == last && videoStarted) {
-                    Log.w(TAG, "Flux bloqué (" + now + " trames) → redemande le flux");
-                    sendVideoStart();
-                }
-                last = now;
-            }
-        }, "zakia-video-watchdog");
-        videoWatchdog.start();
+        }, "zakia-video-req").start();
     }
 
     private void status(String s) { runOnUiThread(() -> tvStatus.setText(s)); }
@@ -376,7 +439,8 @@ public class LiveActivity extends AppCompatActivity {
     protected void onDestroy() {
         super.onDestroy();
         if (videoListener != null) ZakiaApp.removeVideoListener(videoListener);
-        if (videoWatchdog != null) videoWatchdog.interrupt();
+        if (sessionListener != null) ZakiaApp.removeListener(sessionListener);
+        if (videoKeeper != null) videoKeeper.interrupt();
         new Thread(() -> {
             try {
                 if (connected) {

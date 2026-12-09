@@ -54,6 +54,34 @@ public final class StatusBridge {
      *  la caméra dans IlnkP2pNodesMgr (mot de passe « admin », autoConn=5) : c'est le
      *  gestionnaire qui ouvre la session et la maintient (reconnexion auto, même en 4G
      *  via le relais). On attend l'événement de session, sans jamais déconnecter. */
+    /** Reconnexion complète : efface le statut cached (session morte → statut 10
+     *  périmé) et relance le cycle du gestionnaire, comme YSxLite qui rétablit
+     *  ses sessions via thSessionReStartEx quand elles tombent. */
+    public static void recheck(String uid, CheckCallback cb) {
+        if (uid == null || uid.trim().isEmpty()) { cb.onDone(uid, false, -997); return; }
+        String key = uid.toUpperCase();
+        statuses.remove(key);
+        sessions.remove(key);
+        try {
+            if (ZakiaApp.nodesMgr != null) {
+                IlnkDevice d = ZakiaApp.nodesMgr.gDeviceGet(0, uid, 0);
+                if (d != null) {
+                    d.setStatus(-1);        // forcer le gestionnaire à reconnecter
+                    d.setSit(-1);
+                    d.setPwd(IlnkConstant.DEFAULT_DEV_PWD);
+                    d.setAutoConn(5);
+                    ZakiaApp.nodesMgr.gDevListUpdateOne(d);
+                }
+                ZakiaApp.nodesMgr.nodeChkAtOnce();
+            }
+        } catch (Throwable ignored) { }
+        new Thread(() -> {
+            // laisser le gestionnaire tenter la reconnexion avant de retester
+            try { Thread.sleep(4000); } catch (InterruptedException e) { return; }
+            check(uid, cb);
+        }, "zakia-recheck-" + key).start();
+    }
+
     public static void check(String uid, CheckCallback cb) {
         if (uid == null || uid.trim().isEmpty()) { cb.onDone(uid, false, -997); return; }
         String key = uid.toUpperCase();
