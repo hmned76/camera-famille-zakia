@@ -47,6 +47,7 @@ public class LiveActivity extends AppCompatActivity {
     private TextView tvStatus;
     private MyRender myRender;
     private AvcDecoder avcDec;
+    private CameraStore store;
     private volatile boolean connected = false;
     private volatile boolean videoStarted = false;
     private volatile int framesReceived = 0;
@@ -70,6 +71,7 @@ public class LiveActivity extends AppCompatActivity {
         setContentView(R.layout.activity_live);
         uid = getIntent().getStringExtra("uid");
         name = getIntent().getStringExtra("name");
+        store = new CameraStore(this);
         TextView title = findViewById(R.id.tv_title);
         title.setText(name != null ? name : (uid != null ? uid : "Live"));
         tvStatus = findViewById(R.id.tv_status);
@@ -246,7 +248,7 @@ public class LiveActivity extends AppCompatActivity {
         iv.setScaleY(zoomLevel);
     }
 
-    /** Capture l'image MJPEG courante dans les fichiers de l'app. */
+    /** Capture l'image MJPEG courante, la sauvegarde et l'envoie vers Nextcloud. */
     private void takeSnapshot() {
         ImageView iv = findViewById(R.id.iv_mjpg);
         android.graphics.Bitmap bmp = null;
@@ -257,12 +259,30 @@ public class LiveActivity extends AppCompatActivity {
         } catch (Throwable ignored) { }
         if (bmp == null) { toast("Aucune image à capturer"); return; }
         try {
-            File f = new File(snapshotDir,
-                    "photo_" + System.currentTimeMillis() + ".jpg");
+            String date = new java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.FRANCE)
+                    .format(new java.util.Date());
+            String time = new java.text.SimpleDateFormat("HHmmss", java.util.Locale.FRANCE)
+                    .format(new java.util.Date());
+            File f = new File(snapshotDir, "photo_" + time + ".jpg");
             try (FileOutputStream os = new FileOutputStream(f)) {
                 bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, os);
             }
-            toast("📸 Photo enregistrée : " + f.getName());
+            toast("📸 Photo enregistrée — envoi au serveur...");
+
+            // envoi vers Nextcloud : Camera/<caméra>/<date>/photo_HHmmss.jpg
+            String base = store.ncBase();
+            String user = store.ncUser(), pass = store.ncPass();
+            if (base == null || base.isEmpty()) base = WebDavClient.buildBase(store.ncUrl(), user);
+            if (base.isEmpty() || pass.isEmpty()) {
+                toast("📸 Photo gardée dans le téléphone (Nextcloud non configuré)");
+                return;
+            }
+            String remote = PlaybackActivity.safeFolderName(name != null ? name : uid)
+                    + "/" + date + "/" + f.getName();
+            new WebDavUploader(base, user, pass).upload(f, remote, (ok, msg) -> {
+                if (ok) toast("✅ Photo envoyée au serveur : " + remote);
+                else toast("⚠️ Photo gardée localement (serveur : " + msg + ")");
+            });
         } catch (Throwable t) {
             toast("Échec photo : " + t.getMessage());
         }
@@ -283,6 +303,7 @@ public class LiveActivity extends AppCompatActivity {
                 return;
             }
             connected = true;
+            showPtzHintOnce();
             startVideo();
         }));
     }
@@ -434,6 +455,16 @@ public class LiveActivity extends AppCompatActivity {
 
     private void status(String s) { runOnUiThread(() -> tvStatus.setText(s)); }
     private void toast(String s) { runOnUiThread(() -> Toast.makeText(this, s, Toast.LENGTH_SHORT).show()); }
+
+    /** Astuce une seule fois par ouverture : maintiens le bouton pour tourner. */
+    private boolean ptzHintShown = false;
+    private void showPtzHintOnce() {
+        if (!ptzHintShown) {
+            ptzHintShown = true;
+            runOnUiThread(() -> Toast.makeText(this,
+                    "💡 Maintiens ◀▲▼▶ appuyé pour tourner la caméra", Toast.LENGTH_LONG).show());
+        }
+    }
 
     @Override
     protected void onDestroy() {
