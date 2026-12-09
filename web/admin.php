@@ -15,6 +15,13 @@ session_start();
 
 $ADMIN_EMAILS = ['hmned76@gmail.com']; // l'administrateur — uniquement toi
 
+// SI tu es déjà connecté sur la page des caméras en tant qu'administrateur,
+// l'accès admin est AUTOMATIQUE (pas de deuxième code à demander)
+if (!empty($_SESSION['auth'])
+        && in_array(strtolower($_SESSION['auth']), $ADMIN_EMAILS, true)) {
+    $_SESSION['admin_auth'] = true;
+}
+
 function smtp_send_code(array $smtp, string $to, string $code): bool {
     $host = $smtp['host']; $port = (int)$smtp['port']; $secure = $smtp['secure'];
     $remote = ($secure === 'ssl' ? 'ssl://' : '') . $host . ':' . $port;
@@ -55,17 +62,17 @@ $action = $_POST['action'] ?? '';
 
 // ---- connexion admin : uniquement l'email de l'administrateur ----
 if ($action === 'send_code') {
-    if (!csrf_ok()) { $error = "Page expirée, réessayez."; }
+    if (!csrf_ok()) { $error = "Page expirée — rechargez la page et réessayez."; }
     else {
         $email = trim($_POST['email'] ?? '');
         if (!in_array(strtolower($email), $ADMIN_EMAILS, true)) {
-            $error = "⛔ Accès réservé à l'administrateur.";
+            $error = "⛔ Accès réservé à l'administrateur ($ADMIN_EMAILS[0]).";
         } elseif (!empty($_SESSION['admin_otp']) && ($_SESSION['admin_otp']['sent_at'] ?? 0) > time() - 30) {
             $error = "Un code vient d'être envoyé. Attendez 30 secondes.";
         } else {
             $code = random_int(100000, 999999);
             $_SESSION['admin_otp'] = ['hash' => password_hash((string)$code, PASSWORD_DEFAULT),
-                                      'exp' => time() + 600, 'sent_at' => time()];
+                                      'exp' => time() + 600, 'sent_at' => time(), 'tries' => 5];
             if (smtp_send_code($SMTP, $email, (string)$code)) {
                 $info = "Code envoyé à $email.";
             } else {
