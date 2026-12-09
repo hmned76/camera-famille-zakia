@@ -1,0 +1,98 @@
+# Historique du projet — Camera Famille Zakia
+
+Ce document résume la discussion et les étapes de construction du projet,
+pour garder la mémoire du travail (décisions, essais, résultats).
+
+---
+
+## 1. Objectif initial
+
+- Repartir d'une application caméra existante pour la famille Zakia, **sans publicité**,
+  avec le moins de bugs possible (déconnexions, live instable).
+- Renommer l'application **« Camera Famille Zakia »** avec l'icône de la maman.
+- Pouvoir **gérer plusieurs caméras** (UID du type `PTZD…`) et retrouver les caméras existantes.
+- Améliorer le **live** (zoom) et garder les fonctions utiles (PTZ).
+- Sauvegarder les **enregistrements sur détection de mouvement** sur un serveur maison.
+
+## 2. Premiers essais (apps existantes)
+
+### YSxLite
+- Décompilation, suppression des pubs (UNAD), renommage, icône.
+- Installation testée sur le téléphone ; sauvegarde/restauration du fichier caméras (`p2pSave`).
+- Découverte importante : les caméras utilisent un **protocole P2P propriétaire** (SDK `ilnk`)
+  avec des identifiants `PTZD…`.
+
+### YooSee
+- Essayée comme base « plus complète » (cloud, detection mouvement).
+- Reconstruction de l'APK unique (fusion des splits) → plusieurs crashs de ressources
+  (`icon_common_ai_robot_customer`, `select_expand_fold_list`, etc.).
+- Conclusion : base YooSee **instable à modifier globalement** (ressources corrompues par la
+  recompilation) ; abandonnée comme base de production.
+
+## 3. Décision technique
+
+- Construire **notre propre APK** (`com.zakia.camera`) en réutilisant le **SDK P2P YSxLite**
+  extrait (classes `com.ilnk.*` + `libvdp.so` + `libBizJni.so`).
+- Pas de publicité, pas de cloud vendeur.
+- Sauvegarde des clips sur le serveur **Ubuntu** de la maison (`192.168.100.199`), via
+  **Nextcloud / WebDAV** dans `Camera/<nom de la caméra>/<date>/`.
+- Accès distant (4G/5G) via le **P2P** (déjà opérationnel) ; accès web via le réseau local
+  ou VPN (Tailscale recommandé).
+
+## 4. Étapes réalisées
+
+1. **Extraction du SDK** : dex → jar (dex2jar/CFR) pour analyser l'API, jar nettoyé
+   (`com/ilnk/*` uniquement), bibliothèques natives copiées.
+2. **Projet Android** (Gradle 8.7, AGP 8.4, Java 17, compileSdk 34) :
+   - `ZakiaApp` : initialisation `P2pInit` + `CallbackReg` + serveurs P2P (`SvrAdd`)
+     + les 9 callbacks natifs `iLnk_*` exigés par le SDK.
+   - Vérifié sur appareil : `P2pInit=0`, `g_pPPPPChannelMgt=OK`, aucun crash JNI.
+3. **Fonctions de l'app** :
+   - accueil avec compteur de caméras, LED vert/rouge, renommer (stylo), supprimer (X)
+   - découverte automatique : `DevSearch` (P2P) + WS‑Discovery (ONVIF)
+   - écran « Rechercher » des caméras sur le Wi‑Fi
+   - statut LED basé sur l'état de session réel (`status == 10` = connecté)
+   - écran Live (interface PTZ/zoom), rendu vidéo en cours de branchement
+   - écran « Lecture » des anciens enregistrements Nextcloud
+4. **Nextcloud / WebDAV** :
+   - URL réelle trouvée : `http://192.168.100.199/nextcloud/remote.php/dav/files/serveur-mned/Camera/`
+   - dossiers créés : `Camera/Caméra 1`, `Camera/Caméra 2`, `Camera/Caméra 3 (historique)`
+   - corrections : autorisation HTTP local (cleartext) + passage à **OkHttp**
+     (PROPFIND/MKCOL refusés par `HttpURLConnection`)
+   - vérifié sur téléphone : liste du dossier caméra OK.
+5. **Portail web** (`web/`) :
+   - connexion par **code envoyé par email** (liste d'emails autorisés dans `config.php`)
+   - découverte des caméras ONVIF du routeur + statut en ligne/hors ligne
+   - accès aux dossiers d'enregistrements Nextcloud
+   - `install.sh` pour Apache sur Ubuntu (port 8088)
+
+## 5. Points vérifiés sur le terrain
+
+- Les caméras `PTZD157159LZYDD` et `PTZD156189HOKOU` répondent via le serveur P2P
+  quand elles sont allumées (`DevConnect` → session `status=10`).
+- Caméras éteintes → LED **rouge** (comportement voulu).
+- Nextcloud : accès WebDAV validé (HTTP 207) avec mot de passe d'application.
+
+## 6. Reste à faire
+
+1. **Live vidéo réel** dans l'APK : demande du flux au SDK, décodage H.264
+   (`AvcDecoder`) et rendu OpenGL (`MyRender`), puis commandes **PTZ réelles**.
+2. **Enregistrement sur détection de mouvement** : événement SDK → clip → upload
+   automatique vers `Camera/<nom caméra>/<date>/`.
+3. **Intégration des 2 futures caméras** (YooSee/ONVIF) après leur installation.
+4. Déploiement du **portail web** sur le serveur (emails des frères à renseigner).
+5. Éventuellement : **HLS** côté serveur (ffmpeg) pour voir le live dans le navigateur.
+
+## 7. Sécurité — rappels
+
+- Les secrets (mots de passe Nextcloud, keystore) ne sont **pas** versionnés.
+- Révoquer et régénérer les mots de passe d'application partagés pendant les tests.
+- Ne pas exposer le portail web sur Internet sans HTTPS/VPN.
+
+---
+
+### Journal des dates
+
+- **08/12/2026** : essais YSxLite/YooSee, reconstruction APK, extraction SDK,
+  création du projet Android, découverte P2P, Nextcloud, portail web.
+- **09/12/2026** : publication du projet sur GitHub (dépôt privé).
