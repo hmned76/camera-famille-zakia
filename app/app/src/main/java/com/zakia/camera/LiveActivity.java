@@ -54,9 +54,13 @@ public class LiveActivity extends AppCompatActivity {
     private volatile int mjpgFrames = 0;
     private volatile boolean speakerOn = false;
     private volatile boolean micOn = false;
+    private volatile boolean lampOn = false;
     /** Vrai numéro de session de CETTE caméra, capturé sur l'événement status=10. */
     private volatile int liveSit = -1;
     private float zoomLevel = 1f;
+    /** Rotation de l'image (0/90/180/270) — comme YSxLite rotateValue, mémorisée par caméra. */
+    private volatile int rotateValue = 180; // ces caméras livrent l'image inversée par défaut
+    private android.graphics.Bitmap lastBitmap = null;
     private final Object decHandle = new Object();
     private File snapshotDir;
 
@@ -102,16 +106,46 @@ public class LiveActivity extends AppCompatActivity {
         connectAndStartVideo();
     }
 
+    /** Correspondance RÉELLE du SDK (extraite de YSxLite touchDirDow) :
+     *  0 = bas, 1 = haut, 2 = droite, 3 = gauche, 12 = stop.
+     *  (Les constantes « PtzDirction » de la doc sont trompeuses — le code
+     *  réel de YSxLite inverse haut/bas et gauche/droite.) */
     private void wireControls() {
         // ---- PTZ : appui = mouvement, relâche = arrêt (comme YSxLite) ----
-        ptzHold(R.id.btn_up, 0);
-        ptzHold(R.id.btn_down, 1);
-        ptzHold(R.id.btn_left, 2);
-        ptzHold(R.id.btn_right, 3);
+        ptzHold(R.id.btn_up, 1);
+        ptzHold(R.id.btn_down, 0);
+        ptzHold(R.id.btn_left, 3);
+        ptzHold(R.id.btn_right, 2);
 
         // ---- Zoom d'affichage (agrandit l'image comme YSxLite) ----
         findViewById(R.id.btn_zoom_in).setOnClickListener(v -> setZoom(zoomLevel * 1.25f));
         findViewById(R.id.btn_zoom_out).setOnClickListener(v -> setZoom(zoomLevel / 1.25f));
+
+        // ---- Rotation de l'image (0/90/180/270) comme YSxLite ----
+        final String rotKey = "rot_" + (uid == null ? "" : uid);
+        try {
+            rotateValue = getSharedPreferences("zakia_live", MODE_PRIVATE).getInt(rotKey, 180);
+        } catch (Throwable ignored) { }
+        Button rotateBtn = (Button) findViewById(R.id.btn_rotate);
+        rotateBtn.setText("🔄" + (rotateValue == 0 ? "" : rotateValue + "°"));
+        rotateBtn.setOnClickListener(v -> {
+            rotateValue = (rotateValue + 90) % 360;
+            rotateBtn.setText("🔄" + (rotateValue == 0 ? "" : rotateValue + "°"));
+            getSharedPreferences("zakia_live", MODE_PRIVATE).edit().putInt(rotKey, rotateValue).apply();
+            // ré-appliquer immédiatement sur la dernière image affichée
+            android.graphics.Bitmap last = lastBitmap;
+            if (last != null) showRotated(last);
+            toast("Rotation : " + rotateValue + "°");
+        });
+
+        // ---- Lampe de la caméra (éclairage IR/blanc) : commande CUSTOM 20591 ----
+        Button lampBtn = (Button) findViewById(R.id.btn_lamp);
+        lampBtn.setOnClickListener(v -> {
+            lampOn = !lampOn;
+            cmdLamp(lampOn);
+            lampBtn.setPressed(lampOn);
+            toast(lampOn ? "💡 Lampe allumée" : "💡 Lampe éteinte");
+        });
 
         // ---- Haut-parleur : écouter le son de la caméra ----
         findViewById(R.id.btn_speaker).setOnClickListener(v -> {
@@ -187,6 +221,31 @@ public class LiveActivity extends AppCompatActivity {
         a[off + 2] = (byte) (v >> 8); a[off + 3] = (byte) v;
     }
 
+    /** Lampe de la caméra — COMMANDE CUSTOM 20591 (cmdDevIndicatorSet d'YSxLite).
+     *  En-tête {01 0A, cmd, len+4, FF FF} + valeur en PETIT-boutiste (PackInteger
+     *  fait byteReverse — contrairement au PTZ qui reste en gros-boutiste).
+     *  Charge : 4 octets seulement (fidèle à YSxLite). */
+    private void cmdLamp(boolean on) {
+        if (!connected) return;
+        new Thread(() -> {
+            try {
+                byte[] pkt = new byte[12];
+                pkt[0] = 0x01; pkt[1] = 0x0A;
+                pkt[2] = (byte) (20591 >> 8); pkt[3] = (byte) 20591;
+                pkt[4] = 0x00; pkt[5] = 0x08;   // longueur 4 + 4
+                pkt[6] = (byte) 0xFF; pkt[7] = (byte) 0xFF;
+                int v = on ? 1 : 0;
+                // PackInteger = byteReverse(intToByteArray1) → PETIT-boutiste
+                pkt[8] = (byte) v; pkt[9] = (byte) (v >> 8);
+                pkt[10] = (byte) (v >> 16); pkt[11] = (byte) (v >> 24);
+                IlnkApiMgr.CustCmdSend(uid, sessionOf(), pkt);
+                Log.d(TAG, "Lampe " + (on ? "ON" : "OFF") + " envoyée");
+            } catch (Throwable t) {
+                Log.e(TAG, "Lampe impossible", t);
+            }
+        }, "zakia-lamp").start();
+    }
+
     /** Haut-parleur / micro : le SDK natif gère l'audio une fois la commande envoyée. */
     private void cmdAudio(boolean on) {
         new Thread(() -> {
@@ -246,6 +305,25 @@ public class LiveActivity extends AppCompatActivity {
         ImageView iv = findViewById(R.id.iv_mjpg);
         iv.setScaleX(zoomLevel);
         iv.setScaleY(zoomLevel);
+    }
+
+    /** Applique la rotation courante puis affiche (comme YSxLite updateRotate). */
+    private void showRotated(android.graphics.Bitmap bmp) {
+        if (bmp == null) return;
+        ImageView iv = findViewById(R.id.iv_mjpg);
+        if (rotateValue == 0) {
+            iv.setImageBitmap(bmp);
+            return;
+        }
+        android.graphics.Matrix m = new android.graphics.Matrix();
+        m.postRotate(rotateValue);
+        try {
+            android.graphics.Bitmap rotated = android.graphics.Bitmap
+                    .createBitmap(bmp, 0, 0, bmp.getWidth(), bmp.getHeight(), m, true);
+            iv.setImageBitmap(rotated);
+        } catch (Throwable t) {
+            iv.setImageBitmap(bmp); // secours : image sans rotation
+        }
     }
 
     /** Capture l'image MJPEG courante, la sauvegarde et l'envoie vers Nextcloud. */
@@ -357,8 +435,9 @@ public class LiveActivity extends AppCompatActivity {
                     runOnUiThread(() -> status(""));
                 }
                 mjpgFrames++;
+                lastBitmap = bmp;
                 final android.graphics.Bitmap f = bmp;
-                runOnUiThread(() -> ((ImageView) findViewById(R.id.iv_mjpg)).setImageBitmap(f));
+                runOnUiThread(() -> showRotated(f));
             }
         };
         ZakiaApp.addVideoListener(videoListener);
