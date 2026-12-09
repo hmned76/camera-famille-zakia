@@ -1,0 +1,26 @@
+# Builds / artefacts
+app/app/build/
+app/.gradle/
+app/build/
+*.apk
+*.aab
+*.idsig
+*.jar
+!app/app/libs/ilnk-classes.jar
+
+# Outils et extractions lourdes (non versionnées)
+tools/
+sdk-extract/
+*.log
+
+# Données sensibles (jamais sur GitHub)
+zakia_cameras.xml
+*.keystore
+local.properties
+sauvegarde/
+*.p2p
+
+# Captures / divers
+ecran-*.png
+home2.png
+pb*.png

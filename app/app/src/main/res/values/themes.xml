@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Zakia" parent="Theme.Material3.Light.NoActionBar">
+        <item name="colorPrimary">@color/zakia_primary</item>
+        <item name="colorOnPrimary">@color/zakia_white</item>
+        <item name="android:statusBarColor">@color/zakia_primary_dark</item>
+        <item name="android:windowBackground">@color/zakia_bg</item>
+    </style>
+
+    <style name="Theme.Zakia.Splash" parent="Theme.Zakia">
+        <item name="android:windowBackground">@drawable/splash_background</item>
+    </style>
+</resources>

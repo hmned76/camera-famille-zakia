@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Palette style YooSee : bleu + fond clair -->
+    <color name="zakia_primary">#3F51B5</color>
+    <color name="zakia_primary_dark">#303F9F</color>
+    <color name="zakia_accent">#3F74F6</color>
+    <color name="zakia_bg">#F5F6FA</color>
+    <color name="zakia_white">#FFFFFF</color>
+    <color name="zakia_text">#212121</color>
+    <color name="zakia_text_light">#757575</color>
+    <color name="zakia_thumb">#0E1420</color>
+    <color name="zakia_launcher_bg">#3F51B5</color>
+    <string name="app_name">Camera Famille Zakia</string>
+</resources>

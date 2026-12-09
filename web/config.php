@@ -1,0 +1,37 @@
+<?php
+/**
+ * Camera Famille Zakia — configuration du portail web.
+ * À modifier sur le serveur Linux (.199).
+ */
+
+// --- Accès : emails autorisés (les frères) ---
+// Remplissez avec les adresses email autorisées à recevoir le code.
+$ALLOWED_EMAILS = [
+    'frere1@example.com',
+    'frere2@example.com',
+];
+
+// --- Envoi des codes par email (SMTP) ---
+$SMTP = [
+    'host' => 'smtp.gmail.com',
+    'port' => 587,
+    'secure' => 'tls',          // 'tls' ou 'ssl'
+    'user' => 'votre-adresse@gmail.com',
+    'pass' => 'mot-de-passe-application',
+    'from' => 'votre-adresse@gmail.com',
+    'from_name' => 'Camera Famille Zakia',
+];
+
+// --- Durée de validité du code (secondes) ---
+$CODE_TTL = 600; // 10 minutes
+
+// --- Nextcloud (enregistrements des caméras) ---
+$NEXTCLOUD = [
+    'base' => 'http://192.168.100.199/nextcloud/remote.php/dav/files/serveur-mned/Camera/',
+    'user' => 'serveur-mned',
+    'pass' => '', // mot de passe d'application
+];
+
+// --- Réseau ---
+$LAN_PREFIX = '192.168.100.';   // plage du routeur (192.168.100.1)
+$CAMERA_PORTS = [80, 554, 8080, 8899]; // ports testés pour le statut "en ligne"

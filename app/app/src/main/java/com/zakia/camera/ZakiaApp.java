@@ -1,0 +1,126 @@
+package com.zakia.camera;
+
+import android.app.Application;
+import android.content.Context;
+import android.util.Log;
+import com.ilnk.IlnkApiMgr;
+import com.ilnk.bean.P2pParamBean;
+import com.ilnk.constants.IlnkConstant;
+import com.ilnk.utils.IlnkUtils;
+
+/** Initialise le SDK P2P (moteur YSxLite) au démarrage — même séquence que l'app d'origine. */
+public class ZakiaApp extends Application {
+
+    private static final String TAG = "ZakiaApp";
+    private static volatile boolean sdkReady = false;
+
+    public static boolean isSdkReady() { return sdkReady; }
+
+    /** Écouteur d'événements bruts du SDK (alarmes/mouvement etc.). */
+    public interface SdkEventListener {
+        void onEvent(String devId, int session, int type, byte[] buf, int len);
+    }
+    private static final java.util.List<SdkEventListener> listeners = new java.util.ArrayList<>();
+
+    public static void addListener(SdkEventListener l) { synchronized (listeners) { listeners.add(l); } }
+    private static void fireEvent(String devId, int session, int type, byte[] buf, int len) {
+        synchronized (listeners) { for (SdkEventListener l : listeners) { try { l.onEvent(devId, session, type, buf, len); } catch (Throwable ignored) {} } }
+    }
+
+    @Override
+    public void onCreate() {
+        super.onCreate();
+        new Thread(this::initSdk, "zakia-sdk-init").start();
+    }
+
+    private void initSdk() {
+        try {
+            Context ctx = this;
+            P2pParamBean param = IlnkUtils.P2pParamDefaultCreate();
+            param.setSessionNmb(8);
+            param.setSvrStr(IlnkConstant.DEFAULT_P2P_SVRSTR);
+            IlnkApiMgr.p2pParam = param;
+
+            String workDir = new StringBuilder(ctx.getExternalFilesDir("").getAbsolutePath())
+                    .append("/").append(IlnkConstant.DEFAULT_WORK_FOLDER).toString();
+
+            int ret = IlnkApiMgr.P2pInit(param, workDir);
+            Log.i(TAG, "P2pInit ret=" + ret);
+
+            if (ret == 0 || ret == -1002) {
+                IlnkApiMgr.CallbackReg(ctx);
+                IlnkConstant.isIlnkLibP2pOK = true;
+                sdkReady = true;
+                addServerStrings();
+                Log.i(TAG, "SDK P2P prêt");
+            }
+        } catch (Throwable t) {
+            Log.e(TAG, "initSdk failed", t);
+        }
+    }
+
+    /** Association type de caméra -> serveur P2P (copie fidèle de YSxLite). */
+    private void addServerStrings() {
+        IlnkApiMgr.SvrAdd("QL", IlnkConstant.QL_SVRSTR);
+        IlnkApiMgr.SvrAdd("YN", IlnkConstant.QL_SVRSTR);
+        IlnkApiMgr.SvrAdd("FTY", IlnkConstant.FTY_SVRSTR);
+        IlnkApiMgr.SvrAdd("FTYA", IlnkConstant.FTY_SVRSTR);
+        IlnkApiMgr.SvrAdd("FTYB", IlnkConstant.FTY_SVRSTR);
+        IlnkApiMgr.SvrAdd("FTP", IlnkConstant.FTY_SVRSTR);
+        IlnkApiMgr.SvrAdd("FTZ", IlnkConstant.FTY_SVRSTR);
+        IlnkApiMgr.SvrAdd("FTB", IlnkConstant.FTY_SVRSTR);
+        IlnkApiMgr.SvrAdd("FTU", IlnkConstant.FTY_SVRSTR);
+        IlnkApiMgr.SvrAdd("FTD", IlnkConstant.FTY_SVRSTR);
+        IlnkApiMgr.SvrAdd("FT", IlnkConstant.FTY_SVRSTR);
+        IlnkApiMgr.SvrAdd("BAT", IlnkConstant.PYF_SVRSTR);
+        IlnkApiMgr.SvrAdd("LBA", IlnkConstant.PYF_SVRSTR);
+        IlnkApiMgr.SvrAdd("BATA", IlnkConstant.PYF_SVRSTR);
+        IlnkApiMgr.SvrAdd("BATB", IlnkConstant.PYF_SVRSTR);
+        IlnkApiMgr.SvrAdd("BATC", IlnkConstant.PYF_SVRSTR);
+        IlnkApiMgr.SvrAdd("BATD", IlnkConstant.PYF_SVRSTR);
+        IlnkApiMgr.SvrAdd("PTZ", IlnkConstant.PYF_SVRSTR);
+        IlnkApiMgr.SvrAdd("PTZA", IlnkConstant.PYF_SVRSTR);
+        IlnkApiMgr.SvrAdd("TBAT", IlnkConstant.PYF_SVRSTR);
+        IlnkApiMgr.SvrAdd("TPTZ", IlnkConstant.PYF_SVRSTR);
+        IlnkApiMgr.SvrAdd("BA", IlnkConstant.PYF_SVRSTR);
+    }
+
+    // ================= Callbacks natifs du SDK (JNI) =================
+    // Le moteur natif (libvdp.so) recherche ces méthodes sur la classe
+    // enregistrée via CallbackReg(). Signatures fidèles à l'app d'origine.
+
+    public void iLnk_LiveVideo0(String devId, int session, byte[] buf, int a, int b, int c, int d, int e, int f) {
+        // flux vidéo brut (décodage géré par le SDK)
+    }
+
+    public void iLnk_LiveVideo(String devId, int a, int session, byte[] buf, int b, int c, int d, int e, int f, int g) {
+    }
+
+    public void iLnk_H26xVideo(String devId, int a, int session, byte[] buf, int b, int c, int d) {
+    }
+
+    public void iLnk_YuvVideo(String devId, int session, byte[] buf, int a, int b, int c, int d, int e) {
+    }
+
+    public void iLnk_PlayVideo(String devId, int session, byte[] buf, int a, int b, int c, int d, int e) {
+    }
+
+    public void iLnk_DataRecv(String devId, int session, byte[] buf, int len) {
+    }
+
+    public void iLnk_DataBlock(String devId, int a, int b, int c, byte[] buf, int d, int e, int f, int g, int h) {
+    }
+
+    public void iLnk_CmdRecv(String devId, int a, int b, byte[] buf, int len) {
+    }
+
+    public void iLnk_Event(String devId, int session, int type, byte[] buf, int len) {
+        Log.d(TAG, "iLnk_Event dev=" + devId + " type=" + type + " len=" + len);
+        // type 0 = statut de session (connecté/déconnecté) -> LED à l'accueil
+        if (type == 0 && buf != null && len >= 4) {
+            int status = java.nio.ByteBuffer.wrap(buf).order(java.nio.ByteOrder.LITTLE_ENDIAN).getInt();
+            StatusBridge.onSessionEvent(devId, status);
+        }
+        fireEvent(devId, session, type, buf, len);
+    }
+}
