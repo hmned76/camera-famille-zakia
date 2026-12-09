@@ -34,6 +34,10 @@
         </activity>
 
         <activity
+            android:name=".LockActivity"
+            android:exported="false" />
+
+        <activity
             android:name=".MainActivity"
             android:exported="false" />
 
