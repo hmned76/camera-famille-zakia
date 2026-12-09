@@ -128,6 +128,14 @@ public class ZakiaApp extends Application {
             int status = java.nio.ByteBuffer.wrap(buf).order(java.nio.ByteOrder.LITTLE_ENDIAN).getInt();
             StatusBridge.onSessionEvent(devId, status);
         }
+        // Diagnostic : décoder les autres événements (ex: type 10 = 96 octets
+        // reçu quand la session passe à 0 — probablement la raison du refus)
+        if (type != 0 && buf != null && len > 0 && len <= 256) {
+            StringBuilder hex = new StringBuilder();
+            for (int i = 0; i < Math.min(len, 64); i++)
+                hex.append(String.format("%02X ", buf[i]));
+            Log.d(TAG, "iLnk_Event data type=" + type + " : " + hex);
+        }
         fireEvent(devId, session, type, buf, len);
     }
 }

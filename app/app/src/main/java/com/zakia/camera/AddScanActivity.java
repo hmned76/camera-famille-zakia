@@ -36,7 +36,42 @@ public class AddScanActivity extends AppCompatActivity {
         rv.setAdapter(adapter);
 
         findViewById(R.id.btn_search).setOnClickListener(v -> search());
+        findViewById(R.id.btn_wifi_cfg).setOnClickListener(v -> showWifiCfgDialog());
         search();
+    }
+
+    /** Choix de la caméra à configurer (comme YSxLite : Wi-Fi caméra → Wi-Fi routeur). */
+    private void showWifiCfgDialog() {
+        List<CameraStore.Cam> cams = store.list();
+        List<String> items = new ArrayList<>();
+        for (CameraStore.Cam c : cams) items.add(c.name + " (" + c.uid + ")");
+        items.add("Autre UID (saisir manuellement)");
+        new AlertDialog.Builder(this)
+                .setTitle("Quelle caméra configurer ?")
+                .setItems(items.toArray(new CharSequence[0]), (d, w) -> {
+                    String uid;
+                    if (w < cams.size()) {
+                        uid = cams.get(w).uid;
+                    } else {
+                        final android.widget.EditText et = new android.widget.EditText(this);
+                        et.setHint("UID de la caméra (ex: PTZD…)");
+                        new AlertDialog.Builder(this)
+                                .setTitle("UID de la caméra")
+                                .setView(et)
+                                .setPositiveButton("OK", (d2, w2) -> openWifiCfg(et.getText().toString().trim()))
+                                .setNegativeButton("Annuler", null)
+                                .show();
+                        return;
+                    }
+                    openWifiCfg(uid);
+                })
+                .setNegativeButton("Annuler", null)
+                .show();
+    }
+
+    private void openWifiCfg(String uid) {
+        if (uid == null || uid.isEmpty()) { Toast.makeText(this, "UID requis", Toast.LENGTH_SHORT).show(); return; }
+        startActivity(new android.content.Intent(this, WifiCfgActivity.class).putExtra("uid", uid));
     }
 
     private void search() {

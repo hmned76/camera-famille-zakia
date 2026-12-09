@@ -12,12 +12,26 @@
         android:text="Recherche des caméras sur le Wi-Fi..."
         android:textSize="15sp" />
 
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
+        android:text="Nouvelle caméra ? Connectez le téléphone au Wi-Fi de la caméra, puis « Configurer le Wi-Fi » pour la brancher sur le routeur."
+        android:textSize="12sp"
+        android:textColor="@color/zakia_text_light" />
+
     <androidx.recyclerview.widget.RecyclerView
         android:id="@+id/rv_found"
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1"
         android:layout_marginTop="12dp" />
+
+    <Button
+        android:id="@+id/btn_wifi_cfg"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="Configurer le Wi-Fi (connexion caméra → routeur)" />
 
     <Button
         android:id="@+id/btn_search"

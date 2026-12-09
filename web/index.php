@@ -94,7 +94,34 @@ function onvif_probe(): array {
 
 /* ------------------ Scan LAN : caméras du routeur (.1) ----------------- */
 /* Détecte N'IMPORTE QUELLE caméra branchée sur le routeur 192.168.100.1 :
-   teste la plage 192.168.100.2 → 254 sur les ports caméra en parallèle. */
+   teste la plage sur les ports caméra en parallèle, puis filtre les
+   appareils qui ne sont PAS des caméras (Pi-hole, routeur, NAS...). */
+function looks_like_camera(string $ip): bool {
+    // RTSP (554) ou ONVIF (8899) ouvert → quasi certain que c'est une caméra
+    foreach ([554, 8899] as $p) {
+        $fp = @fsockopen($ip, $p, $e, $s, 0.6);
+        if ($fp) { fclose($fp); return true; }
+    }
+    // Sinon on regarde la page HTTP : le HTML d'une caméra contient un mot-clé
+    foreach ([80, 8080] as $p) {
+        $ch = curl_init("http://$ip:$p/");
+        curl_setopt_array($ch, [
+            CURLOPT_CONNECTTIMEOUT_MS => 800, CURLOPT_TIMEOUT_MS => 1500,
+            CURLOPT_RETURNTRANSFER => true, CURLOPT_FOLLOWLOCATION => true,
+        ]);
+        $html = (string)curl_exec($ch);
+        curl_close($ch);
+        if ($html === '') continue;
+        $low = strtolower($html);
+        // Faux positifs typiques du réseau maison
+        if (str_contains($low, 'pi-hole') || str_contains($low, 'openwrt')
+            || str_contains($low, 'router') || str_contains($low, 'fritz')
+            || str_contains($low, 'synology') || str_contains($low, 'nas')) return false;
+        if (preg_match('/camera|caméra|ipcam|onvif|hikvision|dahua|ptz|webcam|surveillance|cctv|\bipc\b/', $low)) return true;
+    }
+    return false;
+}
+
 function lan_scan(string $prefix, array $ports): array {
     $found = [];
     $handles = [];
@@ -246,7 +273,7 @@ if ($authed) {
     // 2) toutes les caméras reliées au routeur (ports caméra ouverts),
     //    y compris celles qui ne répondent pas au multicast ONVIF
     foreach (lan_scan($LAN_PREFIX, $CAMERA_PORTS) as $ip) {
-        if (isset($seen[$ip])) continue;
+        if (isset($seen[$ip]) || !looks_like_camera($ip)) continue;
         $seen[$ip] = true;
         $cameras[] = ['ip' => $ip, 'online' => camera_online($ip, $CAMERA_PORTS), 'tag' => 'LAN'];
     }
