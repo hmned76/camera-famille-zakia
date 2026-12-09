@@ -561,6 +561,17 @@ public class LiveActivity extends AppCompatActivity {
                 int ret = IlnkApiMgr.SynCmdSend(uid, sit, 1, 0, stream);
                 Log.i(TAG, "Flux " + QUALITY_NAMES[qualityIndex]
                         + " ret=" + ret + " sit=" + sit);
+                // CAPACITÉ AUDIO de la session — sans (1,9,1) : pas de son ni de micro
+                Thread.sleep(300);
+                IntegerBean cap = new IntegerBean();
+                cap.setValue(1);
+                IlnkApiMgr.AsynCmdSend(uid, sit, 1, 9, cap);
+                // haut-parleur ON par défaut (écouter la pièce, comme YSxLite onResume)
+                Thread.sleep(200);
+                IntegerBean spk = new IntegerBean();
+                spk.setValue(1);
+                IlnkApiMgr.AsynCmdSend(uid, sit, 1, 2, spk);
+                speakerOn = true;
             } catch (Throwable t) {
                 Log.e(TAG, "Commande flux impossible", t);
             }
@@ -588,12 +599,15 @@ public class LiveActivity extends AppCompatActivity {
         if (videoKeeper != null) videoKeeper.interrupt();
         new Thread(() -> {
             try {
-                if (connected) {
+                if (videoStarted) {
                     IntegerBean b = new IntegerBean();
                     b.setValue(0);
                     IlnkApiMgr.SynCmdSend(uid, sessionOf(), 1, 0, b); // arrêter le flux
                     if (speakerOn) { IntegerBean s = new IntegerBean(); s.setValue(0); IlnkApiMgr.AsynCmdSend(uid, sessionOf(), 1, 2, s); }
                     if (micOn) { IntegerBean m = new IntegerBean(); m.setValue(0); IlnkApiMgr.AsynCmdSend(uid, sessionOf(), 1, 3, m); }
+                    // désactiver la capacité audio de la session (comme YSxLite onPause)
+                    IntegerBean c = new IntegerBean(); c.setValue(0);
+                    IlnkApiMgr.AsynCmdSend(uid, sessionOf(), 1, 9, c);
                 }
                 synchronized (decHandle) {
                     if (avcDec != null) { avcDec.StopDecoder(); avcDec = null; }

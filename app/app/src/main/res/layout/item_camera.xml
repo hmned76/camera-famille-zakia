@@ -24,6 +24,13 @@
                 android:background="@color/zakia_thumb">
 
                 <ImageView
+                    android:id="@+id/iv_thumb"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:scaleType="centerCrop"
+                    android:contentDescription="Dernière image" />
+
+                <ImageView
                     android:layout_width="44dp"
                     android:layout_height="44dp"
                     android:layout_gravity="center"

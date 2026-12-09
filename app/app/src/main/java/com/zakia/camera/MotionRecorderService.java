@@ -49,6 +49,8 @@ public class MotionRecorderService extends Service {
         volatile long recordStart = 0;
         volatile long lastClipEnd = 0;
         volatile int frames = 0;
+        volatile int streamSit = -1; // sit de la session qui livre les trames
+        volatile int lastCheck = 0;
         Watch(String uid, String name) { this.uid = uid; this.name = name; }
     }
 
@@ -103,17 +105,34 @@ public class MotionRecorderService extends Service {
             @Override public void onMjpg(String devId, int sit, byte[] jpg, int len) {
                 Watch w = watches.get(devId.toUpperCase());
                 if (w == null || jpg == null || len <= 0) return;
+                if (sit >= 0) w.streamSit = sit; // LE sit de la session vidéo réelle
                 handleFrame(w, jpg, len);
             }
         };
         ZakiaApp.addVideoListener(listener);
+
+        // watchdog : si une caméra ne livre plus de trames, redemander son flux
+        new Thread(() -> {
+            while (running) {
+                try { Thread.sleep(12000); } catch (InterruptedException e) { return; }
+                for (Watch w : watches.values()) {
+                    int now = w.frames;
+                    if (now == w.lastCheck) {
+                        Log.w(TAG, "Flux muet pour « " + w.name + " » → redemande le flux");
+                        startStream(w);
+                    }
+                    w.lastCheck = now;
+                }
+            }
+        }, "motion-watchdog").start();
     }
 
     /** Ouvre le flux vidéo de la caméra (séquence d'init + commande flux). */
     private void startStream(Watch w) {
         new Thread(() -> {
             try {
-                int sit = StatusBridge.sessionFor(w.uid);
+                int sit = w.streamSit >= 0 ? w.streamSit : StatusBridge.sessionFor(w.uid);
+                if (sit < 0) sit = 0;
                 IlnkApiMgr.AsynCmdSend(w.uid, sit, 0, 17, null);
                 Thread.sleep(250);
                 IlnkApiMgr.AsynCmdSend(w.uid, sit, 1, 5, null);

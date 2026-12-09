@@ -3,7 +3,10 @@ package com.zakia.camera;
 import android.app.Activity;
 import android.os.Bundle;
 import android.util.Log;
+import java.io.File;
 import android.view.LayoutInflater;
+import com.ilnk.IlnkApiMgr;
+import com.ilnk.bean.IntegerBean;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
@@ -48,6 +51,10 @@ public class MainActivity extends AppCompatActivity {
 
     private final android.os.Handler retryHandler = new android.os.Handler(android.os.Looper.getMainLooper());
     private Runnable retryCheck;
+    private ZakiaApp.SdkVideoListener thumbListener;
+    private final java.util.Map<String, Long> lastThumbAt = new java.util.HashMap<>();
+    private final java.util.Map<String, android.graphics.Bitmap> thumbs = new java.util.HashMap<>();
+    private boolean streamsRequested = false;
 
     @Override
     protected void onResume() {
@@ -72,6 +79,100 @@ public class MainActivity extends AppCompatActivity {
         ZakiaApp.addListener(sessionListener);
         scheduleStatusCheck();
         autoDiscover();
+        startThumbnails();
+    }
+
+    /** VIGNETTES de l'accueil : la dernière image de chaque caméra.
+     *  - charge l'image sauvegardée (cache) dès l'ouverture
+     *  - ouvre le flux fluide de chaque caméra et rafraîchit toutes les ~4 s */
+    private void startThumbnails() {
+        // 1) charger les dernières images connues depuis le cache
+        for (CameraStore.Cam c : store.list()) {
+            if (c.uid.startsWith("LAN-") || c.uid.startsWith("ONVIF-")) continue;
+            try {
+                File f = thumbFile(c.uid);
+                if (f.exists()) {
+                    android.graphics.Bitmap b = android.graphics.BitmapFactory.decodeFile(f.getAbsolutePath());
+                    if (b != null) thumbs.put(c.uid.toUpperCase(), b);
+                }
+            } catch (Throwable ignored) { }
+        }
+
+        // 2) écouter les trames MJPEG : mise à jour max toutes les 4 s par caméra
+        thumbListener = new ZakiaApp.SdkVideoListener() {
+            @Override public void onH264(String devId, int sit, byte[] buf, int len, int frameType, int param) { }
+
+            @Override public void onMjpg(String devId, int sit, byte[] jpg, int len) {
+                updateThumb(devId, jpg, len);
+            }
+        };
+        ZakiaApp.addVideoListener(thumbListener);
+    }
+
+    private File thumbFile(String uid) {
+        return new File(getExternalFilesDir("thumbs"), "thumb_"
+                + uid.replaceAll("[^A-Za-z0-9]", "") + ".jpg");
+    }
+
+    private void updateThumb(String devId, byte[] jpg, int len) {
+        if (jpg == null || len <= 0) return;
+        CameraStore.Cam target = null;
+        for (CameraStore.Cam c : store.list())
+            if (c.uid.equalsIgnoreCase(devId)) { target = c; break; }
+        if (target == null) return; // pas une caméra de l'accueil
+        String key = target.uid.toUpperCase();
+        long now = System.currentTimeMillis();
+        Long last = lastThumbAt.get(key);
+        if (last != null && now - last < 4000) return; // 1 image / 4 s max
+        lastThumbAt.put(key, now);
+
+        android.graphics.Bitmap bmp = android.graphics.BitmapFactory.decodeByteArray(jpg, 0, len);
+        if (bmp == null) return;
+        // réduire pour l'accueil (largeur 480 max)
+        if (bmp.getWidth() > 480) {
+            int h = bmp.getHeight() * 480 / bmp.getWidth();
+            android.graphics.Bitmap small = android.graphics.Bitmap
+                    .createScaledBitmap(bmp, 480, h, true);
+            if (small != bmp) bmp.recycle();
+            bmp = small;
+        }
+        thumbs.put(key, bmp);
+        // persistance : la dernière image reste à l'ouverture suivante
+        try {
+            File f = thumbFile(target.uid);
+            try (java.io.FileOutputStream os = new java.io.FileOutputStream(f)) {
+                bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 80, os);
+            }
+        } catch (Throwable ignored) { }
+        runOnUiThread(() -> adapter.notifyStatusChanged());
+    }
+
+    /** Ouvre le flux fluide de chaque caméra pour alimenter les vignettes
+     *  (une seule fois par ouverture — la session existe déjà via le LED check). */
+    private void requestThumbStreams() {
+        if (streamsRequested || !ZakiaApp.isSdkReady()) return;
+        streamsRequested = true;
+        new Thread(() -> {
+            for (CameraStore.Cam c : store.list()) {
+                if (c.uid.startsWith("LAN-") || c.uid.startsWith("ONVIF-")) continue;
+                if (store.isOnline(c.uid)) { // session établie → ouvrir le flux
+                    try {
+                        int sit = StatusBridge.sessionFor(c.uid);
+                        if (sit < 0) sit = 0;
+                        // séquence init légère + flux FLUIDE (255, faible débit)
+                        IlnkApiMgr.AsynCmdSend(c.uid, sit, 1, 5, null);
+                        Thread.sleep(200);
+                        IntegerBean stream = new IntegerBean();
+                        stream.setValue(255);
+                        IlnkApiMgr.SynCmdSend(c.uid, sit, 1, 0, stream);
+                        Log.d("MainActivity", "Flux vignette demandé pour " + c.name);
+                        Thread.sleep(300);
+                    } catch (Throwable t) {
+                        Log.w("MainActivity", "Flux vignette " + c.name, t);
+                    }
+                }
+            }
+        }, "zakia-thumbs").start();
     }
 
     @Override
@@ -88,6 +189,10 @@ public class MainActivity extends AppCompatActivity {
     private void scheduleStatusCheck() {
         if (ZakiaApp.isSdkReady()) {
             checkStatusLan();
+            requestThumbStreams();   // vignettes de l'accueil
+            // Relance de la surveillance de mouvement si activée (le service peut
+            // avoir été tué : force-stop, redémarrage du téléphone, mémoire...)
+            if (store.motionEnabled()) relaunchMotionService();
             retryCheck = this::scheduleStatusCheck;
             retryHandler.postDelayed(retryCheck, 35000);
             return;
@@ -95,6 +200,28 @@ public class MainActivity extends AppCompatActivity {
         if (retryCheck != null) retryHandler.removeCallbacks(retryCheck);
         retryCheck = this::scheduleStatusCheck;
         retryHandler.postDelayed(retryCheck, 4000);
+    }
+
+    private boolean motionRelaunched = false;
+    private void relaunchMotionService() {
+        if (motionRelaunched) return;
+        motionRelaunched = true;
+        boolean serviceRunning = false;
+        try {
+            android.app.ActivityManager am = (android.app.ActivityManager)
+                    getSystemService(ACTIVITY_SERVICE);
+            for (android.app.ActivityManager.RunningServiceInfo s
+                    : am.getRunningServices(Integer.MAX_VALUE)) {
+                if (MotionRecorderService.class.getName().equals(s.service.getClass().getName())) {
+                    serviceRunning = true;
+                    break;
+                }
+            }
+        } catch (Throwable ignored) { }
+        if (!serviceRunning) {
+            Log.i("MainActivity", "Relance du service de surveillance mouvement");
+            startForegroundService(new android.content.Intent(this, MotionRecorderService.class));
+        }
     }
 
     /** Ajoute automatiquement toute caméra trouvée sur le réseau (routeur .1). */
@@ -266,6 +393,14 @@ public class MainActivity extends AppCompatActivity {
             h.name.setText(c.name);
             h.uid.setText(c.uid);
             h.led.setBackgroundResource(store.isOnline(c.uid) ? R.drawable.led_green : R.drawable.led_red);
+            // dernière image de la caméra (vignette de l'accueil)
+            android.graphics.Bitmap t = thumbs.get(c.uid.toUpperCase());
+            if (t != null) {
+                h.thumb.setImageBitmap(t);
+                h.thumb.setScaleX(1f); h.thumb.setScaleY(1f);
+            } else {
+                h.thumb.setImageDrawable(null);
+            }
             h.itemView.setOnClickListener(v ->
                     startActivity(new android.content.Intent(MainActivity.this, LiveActivity.class)
                             .putExtra("uid", c.uid).putExtra("name", c.name)));
@@ -283,6 +418,7 @@ public class MainActivity extends AppCompatActivity {
         View led;
         android.widget.ImageButton rename, delete;
         View playback;
+        android.widget.ImageView thumb;
         CamHolder(View v) {
             super(v);
             name = v.findViewById(R.id.tv_name);
@@ -291,6 +427,7 @@ public class MainActivity extends AppCompatActivity {
             rename = v.findViewById(R.id.btn_rename);
             delete = v.findViewById(R.id.btn_delete);
             playback = v.findViewById(R.id.btn_playback);
+            thumb = v.findViewById(R.id.iv_thumb);
         }
     }
 }
