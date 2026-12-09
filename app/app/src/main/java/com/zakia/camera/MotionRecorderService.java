@@ -52,6 +52,7 @@ public class MotionRecorderService extends Service {
         volatile int streamSit = -1; // sit de la session qui livre les trames
         volatile int lastCheck = 0;
         volatile boolean initialized = false;
+        volatile long lastLivePush = 0;
         Watch(String uid, String name) { this.uid = uid; this.name = name; }
     }
 
@@ -169,6 +170,26 @@ public class MotionRecorderService extends Service {
         w.frames++;
         if (w.frames % 3 != 0) return;
         long now = System.currentTimeMillis();
+
+        // aperçu LIVE sur le site : pousser la dernière image toutes les 30 s
+        if (now - w.lastLivePush > 30000) {
+            w.lastLivePush = now;
+            final byte[] push = jpg.clone();
+            final String safeName = PlaybackActivity.safeFolderName(w.name);
+            new Thread(() -> {
+                try {
+                    String base = store.ncBase();
+                    String user = store.ncUser(), pass = store.ncPass();
+                    if (base == null || base.isEmpty()) base = WebDavClient.buildBase(store.ncUrl(), user);
+                    if (base.isEmpty() || pass.isEmpty()) return;
+                    File tmp = new File(getCacheDir(), "live_" + w.uid.replaceAll("[^A-Za-z0-9]", "") + ".jpg");
+                    try (java.io.FileOutputStream os = new java.io.FileOutputStream(tmp)) {
+                        os.write(push, 0, push.length);
+                    }
+                    new WebDavUploader(base, user, pass).upload(tmp, safeName + "/live.jpg", null);
+                } catch (Throwable ignored) { }
+            }, "motion-livepush-" + w.uid).start();
+        }
 
         // image réduite en gris pour la détection
         int[] gray = decodeGray(jpg, len);
