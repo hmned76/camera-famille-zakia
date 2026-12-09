@@ -181,13 +181,16 @@ public class MotionRecorderService extends Service {
                     String base = store.ncBase();
                     String user = store.ncUser(), pass = store.ncPass();
                     if (base == null || base.isEmpty()) base = WebDavClient.buildBase(store.ncUrl(), user);
-                    if (base.isEmpty() || pass.isEmpty()) return;
+                    if (base.isEmpty() || pass.isEmpty()) { Log.w(TAG, "live push: Nextcloud non configuré"); return; }
                     File tmp = new File(getCacheDir(), "live_" + w.uid.replaceAll("[^A-Za-z0-9]", "") + ".jpg");
                     try (java.io.FileOutputStream os = new java.io.FileOutputStream(tmp)) {
                         os.write(push, 0, push.length);
                     }
-                    new WebDavUploader(base, user, pass).upload(tmp, safeName + "/live.jpg", null);
-                } catch (Throwable ignored) { }
+                    new WebDavUploader(base, user, pass).upload(tmp, safeName + "/live.jpg", (ok, msg) ->
+                            Log.i(TAG, "live push " + safeName + " : " + (ok ? "OK" : "ÉCHEC " + msg)));
+                } catch (Throwable t) {
+                    Log.w(TAG, "live push erreur : " + t);
+                }
             }, "motion-livepush-" + w.uid).start();
         }
 

@@ -30,11 +30,18 @@ public class WebDavUploader {
      * Crée d'abord les dossiers parents manquants (MKCOL via OkHttp).
      */
     public void upload(File localFile, String remotePath, Callback cb) {
-        // ex: remotePath = "Caméra 1/2026-12-09/clip.mp4"
+        // ex: remotePath = "salle  TV/2026-12-09/clip.mp4"
         int slash = remotePath.lastIndexOf('/');
-        String dirs = slash <= 0 ? "" : remotePath.substring(0, slash);   // "Caméra 1/2026-12-09"
+        String dirs = slash <= 0 ? "" : remotePath.substring(0, slash);   // "salle  TV/2026-12-09"
         String name = remotePath.substring(slash + 1);                   // "clip.mp4"
-        String folderUrl = baseUrl + (dirs.isEmpty() ? "" : dirs + "/");
+        // IMPORTANT : encoder CHAQUE segment (les espaces de « salle  TV »
+        // cassaient l'URL → OkHttp plantait → upload silencieusement raté !)
+        StringBuilder encDirs = new StringBuilder();
+        for (String seg : dirs.split("/")) {
+            if (seg.isEmpty()) continue;
+            encDirs.append('/').append(java.net.URLEncoder.encode(seg).replace("+", "%20"));
+        }
+        String folderUrl = baseUrl + (encDirs.length() == 0 ? "" : encDirs.toString() + "/");
         WebDavClient.ensureFolders(baseUrl, user, pass, dirs, (ok, msg) -> {
             if (!ok) { if (cb != null) cb.onDone(false, "Création des dossiers impossible (MKCOL) : " + msg); return; }
             WebDavClient.upload(folderUrl, user, pass, localFile, name, (ok2, message) -> {

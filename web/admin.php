@@ -125,6 +125,24 @@ function writeEmails(array $list): bool {
     $new = preg_replace('/(\$ALLOWED_EMAILS = \[.*?\];)/s', $block, $src, 1);
     return $new !== null && file_put_contents($emailsFile, $new) !== false;
 }
+function readHidden(): array {
+    global $emailsFile;
+    $src = file_get_contents($emailsFile);
+    if (preg_match('/CAMERAS DEBUT ---(.*?)CAMERAS FIN ---/s', $src, $m)) {
+        preg_match_all("/'([^']+)'/", $m[1], $e);
+        return $e[1];
+    }
+    return [];
+}
+function writeHidden(array $list): bool {
+    global $emailsFile;
+    $src = file_get_contents($emailsFile);
+    $block = "\$HIDDEN_CAMERAS = [\n";
+    foreach ($list as $e) $block .= "    '" . str_replace("'", '', $e) . "',\n";
+    $block .= "];";
+    $new = preg_replace('/(\$HIDDEN_CAMERAS = \[.*?\];)/s', $block, $src, 1);
+    return $new !== null && file_put_contents($emailsFile, $new) !== false;
+}
 
 if (!empty($_SESSION['admin_auth'])) {
     if ($action === 'add' && csrf_ok()) {
@@ -145,10 +163,38 @@ if (!empty($_SESSION['admin_auth'])) {
         elseif (writeEmails($list)) $info = "🗑 Email retiré : $del";
         else $error = "Écriture impossible.";
     }
+    if ($action === 'hide_cam' && csrf_ok()) {
+        $cam = trim($_POST['cam'] ?? '');
+        $hidden = readHidden();
+        if ($cam !== '' && !in_array($cam, $hidden, true)) {
+            $hidden[] = $cam;
+            if (writeHidden($hidden)) $info = "🎥 Caméra masquée : $cam";
+            else $error = "Écriture impossible.";
+        }
+    }
+    if ($action === 'show_cam' && csrf_ok()) {
+        $cam = trim($_POST['cam'] ?? '');
+        $hidden = array_values(array_filter(readHidden(), fn($h) => $h !== $cam));
+        if (writeHidden($hidden)) $info = "👁 Caméra restaurée : $cam";
+        else $error = "Écriture impossible.";
+    }
 }
 
 $admined = !empty($_SESSION['admin_auth']);
 $list = $admined ? readEmails() : [];
+$hiddenList = $admined ? readHidden() : [];
+
+// inventaire pour la carte caméras : découverte + dossiers Nextcloud
+$allCams = [];
+if ($admined) {
+    foreach (onvif_discover() as $ip) $allCams[$ip] = 'ONVIF';
+    foreach (lan_scan($GLOBALS['LAN_PREFIX'] ?? '192.168.100.', $GLOBALS['CAMERA_PORTS'] ?? [80, 554, 8080, 8899]) as $ip) {
+        if (!isset($allCams[$ip])) $allCams[$ip] = 'LAN';
+    }
+    foreach (nextcloud_list($GLOBALS['NEXTCLOUD'] ?? []) as $f) {
+        if (!isset($allCams[$f])) $allCams[$f] = 'dossier';
+    }
+}
 ?>
 <!DOCTYPE html>
 <html lang="fr">
@@ -243,6 +289,47 @@ $list = $admined ? readEmails() : [];
     <b>🎥 Caméras</b>
     <p class="muted" style="margin:8px 0 0">Les caméras, statuts et enregistrements sont sur la page principale :
       <a href="index.php">ouvrir la page des caméras</a></p>
+  </div>
+
+  <div class="card">
+    <h2 style="margin-top:0">🎥 Gérer les caméras affichées</h2>
+    <p class="muted">Masque les caméras non fonctionnelles de la page principale. Tu pourras les restaurer ici.</p>
+    <?php foreach ($allCams as $label => $type): ?>
+      <div class="email">
+        <span><?= htmlspecialchars($label) ?> <span class="muted">(<?= $type ?>)</span></span>
+        <?php if (in_array($label, $hiddenList, true)): ?>
+        <form method="post" style="display:inline">
+          <input type="hidden" name="action" value="show_cam">
+          <input type="hidden" name="csrf" value="<?= htmlspecialchars($csrf) ?>">
+          <input type="hidden" name="cam" value="<?= htmlspecialchars($label) ?>">
+          <button class="btn-secondary" style="padding:6px 10px;font-size:13px">👁 Restaurer</button>
+        </form>
+        <?php else: ?>
+        <form method="post" style="display:inline">
+          <input type="hidden" name="action" value="hide_cam">
+          <input type="hidden" name="csrf" value="<?= htmlspecialchars($csrf) ?>">
+          <input type="hidden" name="cam" value="<?= htmlspecialchars($label) ?>">
+          <button class="btn-secondary" style="padding:6px 10px;font-size:13px">🚫 Masquer</button>
+        </form>
+        <?php endif; ?>
+      </div>
+    <?php endforeach; ?>
+    <?php
+    $visibleHidden = array_filter($hiddenList, fn($h) => !isset($allCams[$h]));
+    if ($visibleHidden): ?>
+      <p class="muted" style="margin-top:10px">Masquées et hors ligne actuellement :</p>
+      <?php foreach ($visibleHidden as $h): ?>
+      <div class="email">
+        <span><?= htmlspecialchars($h) ?></span>
+        <form method="post" style="display:inline">
+          <input type="hidden" name="action" value="show_cam">
+          <input type="hidden" name="csrf" value="<?= htmlspecialchars($csrf) ?>">
+          <input type="hidden" name="cam" value="<?= htmlspecialchars($h) ?>">
+          <button class="btn-secondary" style="padding:6px 10px;font-size:13px">👁 Restaurer</button>
+        </form>
+      </div>
+      <?php endforeach; ?>
+    <?php endif; ?>
   </div>
 <?php endif; ?>
 </main>

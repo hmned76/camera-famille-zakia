@@ -313,6 +313,15 @@ if ($authed) {
         $cameras[] = ['ip' => $ip, 'online' => camera_online($ip, $CAMERA_PORTS), 'tag' => 'LAN'];
     }
     $folders = nextcloud_list($NEXTCLOUD);
+
+    // masquer les caméras non fonctionnelles (liste gérée dans admin.php)
+    $HIDDEN = $HIDDEN_CAMERAS ?? [];
+    $cameras = array_values(array_filter($cameras, function ($c) use ($HIDDEN) {
+        return !in_array($c['ip'], $HIDDEN, true);
+    }));
+    $folders = array_values(array_filter($folders, function ($f) use ($HIDDEN) {
+        return !in_array($f, $HIDDEN, true);
+    }));
 }
 ?>
 <!DOCTYPE html>
