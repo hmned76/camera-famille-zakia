@@ -412,6 +412,9 @@ public class LiveActivity extends AppCompatActivity {
             }
             connected = true;
             showPtzHintOnce();
+            // dire au service de surveillance : NE PAS gérer ce flux
+            // (sinon le Live et le service se battent et la caméra coupe tout)
+            MotionRecorderService.suspendedUid = uid;
             startVideo();
         }));
     }
@@ -594,6 +597,7 @@ public class LiveActivity extends AppCompatActivity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        MotionRecorderService.suspendedUid = null; // le service reprend sa surveillance
         if (videoListener != null) ZakiaApp.removeVideoListener(videoListener);
         if (sessionListener != null) ZakiaApp.removeListener(sessionListener);
         if (videoKeeper != null) videoKeeper.interrupt();

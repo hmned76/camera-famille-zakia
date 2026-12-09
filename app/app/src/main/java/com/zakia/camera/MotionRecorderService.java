@@ -51,6 +51,7 @@ public class MotionRecorderService extends Service {
         volatile int frames = 0;
         volatile int streamSit = -1; // sit de la session qui livre les trames
         volatile int lastCheck = 0;
+        volatile boolean initialized = false;
         Watch(String uid, String name) { this.uid = uid; this.name = name; }
     }
 
@@ -58,6 +59,10 @@ public class MotionRecorderService extends Service {
     private ZakiaApp.SdkVideoListener listener;
     private CameraStore store;
     private volatile boolean running = false;
+
+    /** Caméra actuellement regardée en Live : le service ne doit PAS gérer son
+     *  flux (sinon le Live et le service se battent et la caméra coupe tout). */
+    public static volatile String suspendedUid = null;
 
     @Override
     public void onCreate() {
@@ -94,7 +99,7 @@ public class MotionRecorderService extends Service {
         // démarrer le flux de chaque caméra (session partagée du gestionnaire)
         for (Watch w : watches.values()) {
             StatusBridge.check(w.uid, (uid, online, code) -> {
-                if (online) startStream(w);
+                if (online && !w.uid.equalsIgnoreCase(suspendedUid)) startStream(w);
             });
         }
 
@@ -112,10 +117,12 @@ public class MotionRecorderService extends Service {
         ZakiaApp.addVideoListener(listener);
 
         // watchdog : si une caméra ne livre plus de trames, redemander son flux
+        // (SAUF si elle est en train d'être regardée en Live)
         new Thread(() -> {
             while (running) {
                 try { Thread.sleep(12000); } catch (InterruptedException e) { return; }
                 for (Watch w : watches.values()) {
+                    if (w.uid.equalsIgnoreCase(suspendedUid)) continue; // Live ouvert dessus
                     int now = w.frames;
                     if (now == w.lastCheck) {
                         Log.w(TAG, "Flux muet pour « " + w.name + " » → redemande le flux");
@@ -127,22 +134,26 @@ public class MotionRecorderService extends Service {
         }, "motion-watchdog").start();
     }
 
-    /** Ouvre le flux vidéo de la caméra (séquence d'init + commande flux). */
+    /** Ouvre le flux vidéo de la caméra : init COMPLÈTE la première fois,
+     *  puis commande seule (l'init répétée casse le flux — leçon du Live). */
     private void startStream(Watch w) {
         new Thread(() -> {
             try {
                 int sit = w.streamSit >= 0 ? w.streamSit : StatusBridge.sessionFor(w.uid);
                 if (sit < 0) sit = 0;
-                IlnkApiMgr.AsynCmdSend(w.uid, sit, 0, 17, null);
-                Thread.sleep(250);
-                IlnkApiMgr.AsynCmdSend(w.uid, sit, 1, 5, null);
-                Thread.sleep(250);
-                IlnkApiMgr.AsynCmdSend(w.uid, sit, 1, 7, null);
-                Thread.sleep(250);
-                IlnkApiMgr.AsynCmdSend(w.uid, sit, 0, 1, null);
-                Thread.sleep(250);
-                IlnkApiMgr.AsynCmdSend(w.uid, sit, 1, 6, new AV_ParamSetBean(6, 230));
-                Thread.sleep(400);
+                if (!w.initialized) {
+                    w.initialized = true;
+                    IlnkApiMgr.AsynCmdSend(w.uid, sit, 0, 17, null);
+                    Thread.sleep(250);
+                    IlnkApiMgr.AsynCmdSend(w.uid, sit, 1, 5, null);
+                    Thread.sleep(250);
+                    IlnkApiMgr.AsynCmdSend(w.uid, sit, 1, 7, null);
+                    Thread.sleep(250);
+                    IlnkApiMgr.AsynCmdSend(w.uid, sit, 0, 1, null);
+                    Thread.sleep(250);
+                    IlnkApiMgr.AsynCmdSend(w.uid, sit, 1, 6, new AV_ParamSetBean(6, 230));
+                    Thread.sleep(400);
+                }
                 IntegerBean stream = new IntegerBean();
                 stream.setValue(255); // flux fluide : suffisant pour la détection
                 IlnkApiMgr.SynCmdSend(w.uid, sit, 1, 0, stream);
@@ -154,12 +165,18 @@ public class MotionRecorderService extends Service {
     }
 
     private void handleFrame(Watch w, byte[] jpg, int len) {
+        // détection à ~3 fps max (le flux va jusqu'à 10 fps — inutile de tout analyser)
         w.frames++;
+        if (w.frames % 3 != 0) return;
         long now = System.currentTimeMillis();
 
         // image réduite en gris pour la détection
         int[] gray = decodeGray(jpg, len);
+        if (gray == null) return;
         boolean motion = w.detector.feed(gray);
+        if (w.frames % 30 == 0) {
+            Log.d(TAG, "« " + w.name + " » score mouvement=" + w.detector.getLastScore());
+        }
 
         if (motion && !w.recording
                 && now - w.lastClipEnd > COOLDOWN_MS) {
@@ -180,14 +197,16 @@ public class MotionRecorderService extends Service {
         }
     }
 
-    /** Décode le JPEG en grille de gris 32x24 pour la détection. */
+    /** Décode le JPEG en grille de gris 32x24 pour la détection.
+     *  NE JAMAIS supposer la taille du décodage : on met toujours à l'échelle. */
     private static int[] decodeGray(byte[] jpg, int len) {
         try {
             BitmapFactory.Options o = new BitmapFactory.Options();
-            o.inSampleSize = 20; // 640x480 → 32x24
+            o.inSampleSize = 16; // décodage rapide ~40x30 (taille non garantie)
             Bitmap b = BitmapFactory.decodeByteArray(jpg, 0, len, o);
             if (b == null) return null;
             Bitmap small = Bitmap.createScaledBitmap(b, MotionDetector.W_FIX, MotionDetector.H_FIX, true);
+            if (small == null) { b.recycle(); return null; }
             int[] px = new int[small.getWidth() * small.getHeight()];
             small.getPixels(px, 0, small.getWidth(), 0, 0, small.getWidth(), small.getHeight());
             int[] gray = new int[px.length];
