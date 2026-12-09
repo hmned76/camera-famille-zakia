@@ -46,6 +46,21 @@ public class OnvifDiscovery {
         new Thread(() -> {
             Set<String> ips = new LinkedHashSet<>();
             List<Found> out = new ArrayList<>();
+            android.net.wifi.WifiManager.MulticastLock lock = null;
+            try {
+                // Sans ce verrou, le Wi-Fi du téléphone filtre les réponses multicast
+                // des caméras → aucune caméra ONVIF détectée.
+                android.content.Context appCtx = ZakiaApp.getAppContext();
+                if (appCtx != null) {
+                    android.net.wifi.WifiManager wifi = (android.net.wifi.WifiManager)
+                            appCtx.getApplicationContext().getSystemService(android.content.Context.WIFI_SERVICE);
+                    if (wifi != null) {
+                        lock = wifi.createMulticastLock("zakia-onvif");
+                        lock.setReferenceCounted(false);
+                        lock.acquire();
+                    }
+                }
+            } catch (Throwable ignored) { }
             try (DatagramSocket socket = new DatagramSocket()) {
                 socket.setSoTimeout(1200);
                 byte[] data = PROBE.getBytes("UTF-8");
@@ -69,6 +84,7 @@ public class OnvifDiscovery {
             } catch (Exception e) {
                 Log.w(TAG, "discover: " + e.getMessage());
             }
+            if (lock != null && lock.isHeld()) { try { lock.release(); } catch (Throwable ignored) { } }
             Log.d(TAG, "ONVIF trouvés=" + out.size());
             if (cb != null) cb.onResult(out);
         }, "onvif-disc").start();

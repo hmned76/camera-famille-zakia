@@ -10,6 +10,7 @@ WEB_DIR="/srv/camera-web"
 echo "== 1) Copie des fichiers vers $WEB_DIR =="
 mkdir -p "$WEB_DIR"
 cp -f "$SRC_DIR/index.php" "$WEB_DIR/"
+cp -f "$SRC_DIR/.htaccess" "$WEB_DIR/"
 if [ ! -f "$WEB_DIR/config.php" ]; then
   cp -f "$SRC_DIR/config.php" "$WEB_DIR/"
   echo ">> Éditez maintenant $WEB_DIR/config.php (emails autorisés, SMTP, Nextcloud)"

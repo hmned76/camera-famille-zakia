@@ -7,6 +7,7 @@ app/build/
 *.idsig
 *.jar
 !app/app/libs/ilnk-classes.jar
+!app/gradle/wrapper/gradle-wrapper.jar
 
 # Outils et extractions lourdes (non versionnées)
 tools/
@@ -17,6 +18,7 @@ sdk-extract/
 zakia_cameras.xml
 *.keystore
 local.properties
+web/config.local.php
 sauvegarde/
 *.p2p
 

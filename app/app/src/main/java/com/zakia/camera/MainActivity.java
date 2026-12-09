@@ -7,7 +7,8 @@ import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
-import android.widget.EditText;import android.widget.TextView;
+import android.widget.EditText;
+import android.widget.TextView;
 import android.widget.Toast;
 import androidx.annotation.NonNull;
 import androidx.appcompat.app.AlertDialog;
@@ -90,6 +91,26 @@ public class MainActivity extends AppCompatActivity {
             if (added) {
                 adapter.reload();
                 android.widget.Toast.makeText(this, "Caméra ONVIF détectée sur le routeur", android.widget.Toast.LENGTH_SHORT).show();
+            }
+        }));
+        // 3) n'importe quelle caméra reliée au routeur maison (192.168.100.x),
+        //    même si elle ne répond ni au P2P ni à l'ONVIF multicast
+        LanScanner.scan(found -> runOnUiThread(() -> {
+            boolean added = false;
+            for (String ip : found) {
+                String uid = "LAN-" + ip;
+                boolean exists = false;
+                for (CameraStore.Cam c : store.list())
+                    if (c.uid.equalsIgnoreCase(uid)) { exists = true; break; }
+                if (!exists) {
+                    store.add(uid, "Caméra " + ip);
+                    added = true;
+                }
+                store.setOnline(uid, true);
+            }
+            if (added) {
+                adapter.reload();
+                android.widget.Toast.makeText(this, "Caméra détectée sur le réseau (routeur .1)", android.widget.Toast.LENGTH_SHORT).show();
             }
         }));
     }

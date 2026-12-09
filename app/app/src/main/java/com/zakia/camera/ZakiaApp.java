@@ -14,6 +14,11 @@ public class ZakiaApp extends Application {
     private static final String TAG = "ZakiaApp";
     private static volatile boolean sdkReady = false;
 
+    private static ZakiaApp instance;
+
+    /** Contexte application accessible partout (multicast lock, etc.). */
+    public static ZakiaApp getAppContext() { return instance; }
+
     public static boolean isSdkReady() { return sdkReady; }
 
     /** Écouteur d'événements bruts du SDK (alarmes/mouvement etc.). */
@@ -23,6 +28,7 @@ public class ZakiaApp extends Application {
     private static final java.util.List<SdkEventListener> listeners = new java.util.ArrayList<>();
 
     public static void addListener(SdkEventListener l) { synchronized (listeners) { listeners.add(l); } }
+    public static void removeListener(SdkEventListener l) { synchronized (listeners) { listeners.remove(l); } }
     private static void fireEvent(String devId, int session, int type, byte[] buf, int len) {
         synchronized (listeners) { for (SdkEventListener l : listeners) { try { l.onEvent(devId, session, type, buf, len); } catch (Throwable ignored) {} } }
     }
@@ -30,6 +36,7 @@ public class ZakiaApp extends Application {
     @Override
     public void onCreate() {
         super.onCreate();
+        instance = this;
         new Thread(this::initSdk, "zakia-sdk-init").start();
     }
 

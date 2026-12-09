@@ -96,3 +96,37 @@ pour garder la mémoire du travail (décisions, essais, résultats).
 - **08/12/2026** : essais YSxLite/YooSee, reconstruction APK, extraction SDK,
   création du projet Android, découverte P2P, Nextcloud, portail web.
 - **09/12/2026** : publication du projet sur GitHub (dépôt privé).
+
+## 8. Corrections du 09/12/2026 (reprise du dépôt sur PC Linux)
+
+### Diagnostic sur téléphone (Samsung, Android 13, branché en USB)
+
+- `P2pInit ret=0` → SDK P2P OK.
+- Téléphone **non connecté au Wi-Fi** (données mobiles) → découverte LAN impossible
+  depuis le téléphone : c'est le **portail web (sur le LAN)** qui voit les caméras du routeur.
+- `DevConnect ret=0` puis session `status=1` → `status=0` : caméras **éteintes ou injoignables**
+  au moment du test (LED rouge = comportement voulu). Le mécanisme P2P fonctionne.
+
+### Corrections Android
+
+1. **Scan LAN 192.168.100.x** (nouveau `LanScanner.java`) : détecte **n'importe quelle
+   caméra reliée au routeur `.1`** (ports 80/554/8080/8899), intégrée à l'accueil
+   (ajout auto) et à l'écran « Rechercher » — demande faite dans la discussion.
+2. **MulticastLock** dans `OnvifDiscovery` : sans lui, le Wi-Fi du téléphone filtre
+   les réponses ONVIF → aucune caméra détectée.
+3. **Icône de secours** pour Android < 8 (`res/mipmap/ic_launcher.xml`) : l'icône
+   adaptive seule faisait planter/perdre l'icône sur les vieux téléphones.
+4. **Fuite mémoire** dans `StatusBridge` (écouteur SDK jamais retiré) + écouteur
+   enregistré **avant** `DevConnect` (sinon événement raté).
+5. **Gradle wrapper ajouté** (`./gradlew assembleDebug` fonctionne enfin).
+6. **`WebDavUploader` réécrit sur OkHttp** : HttpURLConnection refusait MKCOL
+   (leçon de la discussion). `ensureFolders` signifie maintenant son résultat.
+
+### Corrections portail web
+
+7. Scan LAN 192.168.100.2→254 côté serveur (fusion avec ONVIF, tags ONVIF/LAN).
+8. Anti force-brute : code OTP limité à 5 essais, renvoi espacé de 30 s.
+9. CSRF sur les 3 formulaires, `session_regenerate_id` à la connexion, cookies httponly.
+10. Découverte ONVIF mise en cache 30 s (page plus rapide).
+11. Lien « Ouvrir » Nextcloud déduit de `config.php` (plus d'URL en dur).
+12. `.htaccess` bloquant l'accès direct à `config.php` (copié par `install.sh`).

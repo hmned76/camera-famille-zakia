@@ -44,21 +44,30 @@ public class StatusBridge {
                 AtomicInteger slot = new AtomicInteger(-999);
                 lastStatus.put(uid, slot);
 
-                int ret = IlnkApiMgr.DevConnect(dev, 0);
-                Log.d(TAG, "DevConnect(" + uid + ") ret=" + ret);
-
                 CountDownLatch latch = new CountDownLatch(1);
-                ZakiaApp.addListener((devId, session, type, buf, len) -> {
+                // L'écouteur est enregistré AVANT DevConnect : l'événement de
+                // session peut arriver dès la fin de l'appel DevConnect.
+                ZakiaApp.SdkEventListener listener = (devId, session, type, buf, len) -> {
                     if (type == 0 && uid.equalsIgnoreCase(devId)) {
                         int s = slot.get();
                         // Dans le SDK, status == 10 = caméra réellement connectée (prête)
                         if (s == 10) latch.countDown();
                     }
-                });
-                // la connexion P2P peut prendre plusieurs secondes
-                latch.await(10, TimeUnit.SECONDS);
-                status = slot.get();
-                connected = (status == 10);
+                };
+                ZakiaApp.addListener(listener);
+                try {
+                    int ret = IlnkApiMgr.DevConnect(dev, 0);
+                    Log.d(TAG, "DevConnect(" + uid + ") ret=" + ret);
+
+                    // la connexion P2P peut prendre plusieurs secondes
+                    latch.await(10, TimeUnit.SECONDS);
+                    status = slot.get();
+                    connected = (status == 10);
+                } finally {
+                    // Retirer l'écouteur : sinon la liste grossit à chaque
+                    // vérification (fuite de mémoire + callbacks en double).
+                    ZakiaApp.removeListener(listener);
+                }
             } catch (Throwable t) {
                 Log.e(TAG, "check failed " + uid, t);
             } finally {

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Icône de secours pour Android < 8.0 (API < 26) : les icônes adaptives
+     (mipmap-anydpi-v26) n'existent pas sur ces versions. Sans ce fichier,
+     l'app plante ou perd son icône au lancement. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:drawable="@color/zakia_launcher_bg" />
+    <item
+        android:drawable="@drawable/ic_launcher_fg"
+        android:gravity="center" />
+</layer-list>

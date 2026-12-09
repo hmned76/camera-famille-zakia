@@ -1,16 +1,13 @@
 package com.zakia.camera;
 
-import java.io.OutputStream;
-import java.net.HttpURLConnection;
-import java.net.URL;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import android.util.Base64;
+import java.io.File;
 
 /**
  * Upload d'un clip vers Nextcloud via WebDAV (PUT).
- * Destination cible : /srv/camera/<camera>/<date>/ sur le serveur Ubuntu .199
- * (monté dans Nextcloud ou accessible via le dossier partagé Nextcloud).
+ * Destination cible : Camera/<nom de la caméra>/<date>/ sur le serveur Ubuntu .199
+ *
+ * IMPORTANT (historique du projet) : HttpURLConnection refuse PROPFIND/MKCOL
+ * sur ce Nextcloud — tout passe par WebDavClient, basé sur OkHttp.
  */
 public class WebDavUploader {
 
@@ -18,7 +15,7 @@ public class WebDavUploader {
         void onDone(boolean ok, String message);
     }
 
-    private final String baseUrl; // ex: https://192.168.100.199/remote.php/dav/files/USER/Camera
+    private final String baseUrl; // ex: http://192.168.100.199/nextcloud/remote.php/dav/files/USER/Camera/
     private final String user;
     private final String pass;
 
@@ -28,58 +25,21 @@ public class WebDavUploader {
         this.pass = pass;
     }
 
-    /** Upload le fichier local vers <baseUrl>/<remotePath>. Crée le dossier parent via MKCOL si besoin. */
-    public void upload(Path localFile, String remotePath, Callback cb) {
-        new Thread(() -> {
-            try {
-                ensureDirs(remotePath);
-                String target = baseUrl + encodePath(remotePath);
-                HttpURLConnection conn = (HttpURLConnection) new URL(target).openConnection();
-                conn.setRequestMethod("PUT");
-                conn.setDoOutput(true);
-                conn.setConnectTimeout(15000);
-                conn.setReadTimeout(60000);
-                String auth = Base64.encodeToString((user + ":" + pass).getBytes("UTF-8"), Base64.NO_WRAP);
-                conn.setRequestProperty("Authorization", "Basic " + auth);
-                try (OutputStream os = conn.getOutputStream()) {
-                    Files.copy(localFile, os);
-                    os.flush();
-                }
-                int code = conn.getResponseCode();
-                conn.disconnect();
-                boolean ok = code == 200 || code == 201 || code == 204;
-                if (cb != null) cb.onDone(ok, "HTTP " + code);
-            } catch (Exception e) {
-                if (cb != null) cb.onDone(false, e.getMessage());
-            }
-        }).start();
-    }
-
-    /** Crée récursivement les dossiers du chemin distant (MKCOL). */
-    private void ensureDirs(String remotePath) {
-        String[] parts = remotePath.split("/");
-        String path = "";
-        for (int i = 0; i < parts.length - 1; i++) {
-            if (parts[i].isEmpty()) continue;
-            path += "/" + parts[i];
-            try {
-                HttpURLConnection conn = (HttpURLConnection) new URL(baseUrl + encodePath(path + "/")).openConnection();
-                conn.setRequestMethod("MKCOL");
-                conn.setConnectTimeout(10000);
-                String auth = Base64.encodeToString((user + ":" + pass).getBytes("UTF-8"), Base64.NO_WRAP);
-                conn.setRequestProperty("Authorization", "Basic " + auth);
-                conn.getResponseCode();
-                conn.disconnect();
-            } catch (Exception ignored) { }
-        }
-    }
-
-    private static String encodePath(String p) {
-        StringBuilder sb = new StringBuilder();
-        for (String seg : p.split("/")) {
-            if (seg.isEmpty()) continue;
-            sb.append('/').append(java.net.URLEncoder.encode(seg).replace("+", "%20"));
-        }
-        return sb.toString();
+    /**
+     * Upload le fichier local vers <baseUrl>/<remotePath> (ex: "Caméra 1/2026-12-09/clip.mp4").
+     * Crée d'abord les dossiers parents manquants (MKCOL via OkHttp).
+     */
+    public void upload(File localFile, String remotePath, Callback cb) {
+        // ex: remotePath = "Caméra 1/2026-12-09/clip.mp4"
+        int slash = remotePath.lastIndexOf('/');
+        String dirs = slash <= 0 ? "" : remotePath.substring(0, slash);   // "Caméra 1/2026-12-09"
+        String name = remotePath.substring(slash + 1);                   // "clip.mp4"
+        String folderUrl = baseUrl + (dirs.isEmpty() ? "" : dirs + "/");
+        WebDavClient.ensureFolders(baseUrl, user, pass, dirs, (ok, msg) -> {
+            if (!ok) { if (cb != null) cb.onDone(false, "Création des dossiers impossible (MKCOL) : " + msg); return; }
+            WebDavClient.upload(folderUrl, user, pass, localFile, name, (ok2, message) -> {
+                if (cb != null) cb.onDone(ok2, message);
+            });
+        });
     }
 }

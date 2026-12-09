@@ -8,7 +8,23 @@
  */
 
 require __DIR__ . '/config.php';
+
+// Cookie de session protégé (pas lisible en JS, pas envoyé depuis un autre site)
+session_set_cookie_params([
+    'lifetime' => 0,
+    'path' => '/',
+    'httponly' => true,
+    'samesite' => 'Lax',
+    'secure' => !empty($_SERVER['HTTPS']),
+]);
 session_start();
+
+// Jeton CSRF : les formulaires doivent le renvoyer, sinon la requête est rejetée
+if (empty($_SESSION['csrf'])) $_SESSION['csrf'] = bin2hex(random_bytes(16));
+$csrf = $_SESSION['csrf'];
+function csrf_ok(): bool {
+    return isset($_POST['csrf'], $_SESSION['csrf']) && hash_equals($_SESSION['csrf'], $_POST['csrf']);
+}
 
 /* ----------------------------- SMTP minimal ----------------------------- */
 function smtp_send_code(array $smtp, string $to, string $code): bool {
@@ -41,7 +57,16 @@ function smtp_send_code(array $smtp, string $to, string $code): bool {
 }
 
 /* -------------------------- Découverte ONVIF --------------------------- */
+/* Résultat mis en cache 30 s : sinon la page attend ~3 s à chaque chargement. */
 function onvif_discover(): array {
+    static $cache = null;
+    if ($cache !== null && ($cache['t'] ?? 0) > time() - 30) return $cache['ips'];
+    $ips = onvif_probe();
+    $cache = ['t' => time(), 'ips' => $ips];
+    return $ips;
+}
+
+function onvif_probe(): array {
     $probe = '<?xml version="1.0" encoding="UTF-8"?>'
         . '<e:Envelope xmlns:e="http://www.w3.org/2003/05/soap-envelope"'
         . ' xmlns:w="http://schemas.xmlsoap.org/ws/2004/08/addressing"'
@@ -65,6 +90,43 @@ function onvif_discover(): array {
     }
     socket_close($sock);
     return array_keys($ips);
+}
+
+/* ------------------ Scan LAN : caméras du routeur (.1) ----------------- */
+/* Détecte N'IMPORTE QUELLE caméra branchée sur le routeur 192.168.100.1 :
+   teste la plage 192.168.100.2 → 254 sur les ports caméra en parallèle. */
+function lan_scan(string $prefix, array $ports): array {
+    $found = [];
+    $handles = [];
+    $mh = curl_multi_init();
+    foreach ($ports as $p) {
+        for ($i = 2; $i <= 254; $i++) {
+            $ip = $prefix . $i;
+            $ch = curl_init("http://" . $ip . ":" . $p . "/");
+            curl_setopt_array($ch, [
+                CURLOPT_CONNECTTIMEOUT_MS => 400,
+                CURLOPT_TIMEOUT_MS => 500,
+                CURLOPT_RETURNTRANSFER => true,
+                CURLOPT_NOBODY => true,
+            ]);
+            curl_multi_add_handle($mh, $ch);
+            $handles[(int)$ch] = ['ch' => $ch, 'ip' => $ip];
+        }
+    }
+    do {
+        curl_multi_exec($mh, $running);
+        curl_multi_select($mh, 0.1);
+    } while ($running > 0);
+    foreach ($handles as $h) {
+        // connexion TCP établie = un service écoute sur ce port → probable caméra
+        if (curl_getinfo($h['ch'], CURLINFO_CONNECT_TIME) > 0) {
+            $found[$h['ip']] = true;
+        }
+        curl_multi_remove_handle($mh, $h['ch']);
+        curl_close($h['ch']);
+    }
+    curl_multi_close($mh);
+    return array_keys($found);
 }
 
 /* ------------------------ Statut : caméra en ligne ---------------------- */
@@ -109,38 +171,84 @@ $error = ''; $info = '';
 $action = $_POST['action'] ?? '';
 
 if ($action === 'send_code') {
+    if (!csrf_ok()) { $error = "Page expirée, réessayez."; }
+    else {
     $email = trim($_POST['email'] ?? '');
     if (!in_array(strtolower($email), array_map('strtolower', $ALLOWED_EMAILS), true)) {
         $error = "Cet email n'est pas autorisé.";
     } else {
-        $code = random_int(100000, 999999);
-        $_SESSION['otp'] = ['hash' => password_hash((string)$code, PASSWORD_DEFAULT), 'exp' => time() + $CODE_TTL, 'email' => $email];
-        if (smtp_send_code($SMTP, $email, (string)$code)) {
-            $info = "Code envoyé à $email.";
+        // Anti-abus : un nouveau code possible seulement toutes les 30 secondes
+        if (!empty($_SESSION['otp']) && ($_SESSION['otp']['sent_at'] ?? 0) > time() - 30) {
+            $error = "Un code vient d'être envoyé. Attendez 30 secondes.";
         } else {
-            $error = "Envoi email impossible (SMTP non configuré). Configurez config.php.";
+            $code = random_int(100000, 999999);
+            $_SESSION['otp'] = ['hash' => password_hash((string)$code, PASSWORD_DEFAULT), 'exp' => time() + $CODE_TTL,
+                                'email' => $email, 'tries' => 5, 'sent_at' => time()];
+            if (smtp_send_code($SMTP, $email, (string)$code)) {
+                $info = "Code envoyé à $email.";
+            } else {
+                $error = "Envoi email impossible (SMTP non configuré). Configurez config.php.";
+            }
         }
+    }
     }
 }
 
 if ($action === 'verify') {
+    if (!csrf_ok()) { $error = "Page expirée, réessayez."; }
+    else {
     $code = trim($_POST['code'] ?? '');
     $s = $_SESSION['otp'] ?? null;
-    if (!$s || time() > $s['exp']) $error = "Code expiré. Redemandez un code.";
-    elseif (!password_verify($code, $s['hash'])) $error = "Code incorrect.";
-    else { $_SESSION['auth'] = $s['email']; unset($_SESSION['otp']); }
+    if (!$s || time() > $s['exp']) { $error = "Code expiré. Redemandez un code."; unset($_SESSION['otp']); }
+    elseif (($s['tries'] ?? 0) <= 0) { $error = "Trop d'essais. Redemandez un code."; unset($_SESSION['otp']); }
+    elseif (!password_verify($code, $s['hash'])) {
+        // 5 essais maximum : un code à 6 chiffres ne doit pas être devinable par force brute
+        $s['tries']--;
+        $_SESSION['otp'] = $s;
+        $restant = $s['tries'];
+        $error = "Code incorrect." . ($restant <= 2 ? " ($restant essai(s) restant(s))" : "");
+    } else {
+        session_regenerate_id(true); // nouvelle session après connexion (anti fixation)
+        $_SESSION['auth'] = $s['email'];
+        unset($_SESSION['otp']);
+    }
+    }
 }
 
-if ($action === 'logout') { session_destroy(); header('Location: index.php'); exit; }
+if ($action === 'logout') {
+    if (csrf_ok()) {
+        $_SESSION = [];
+        if (ini_get('session.use_cookies')) {
+            $p = session_get_cookie_params();
+            setcookie(session_name(), '', time() - 42000, $p['path'], $p['domain'], $p['secure'], $p['httponly']);
+        }
+        session_destroy();
+    }
+    header('Location: index.php'); exit;
+}
 
 $authed = !empty($_SESSION['auth']);
+/* Lien vers l'app Fichiers Nextcloud, déduit de l'URL WebDAV de config.php */
+$nc_open = '';
+if (preg_match('#^(https?://[^/]+)(.*?)/remote\.php#', $NEXTCLOUD['base'], $m)) {
+    $nc_open = $m[1] . $m[2] . '/index.php/apps/files/?dir=/Camera/';
+}
 
 /* ------------------------------- Rendu --------------------------------- */
 $cameras = [];
 if ($authed) {
-    $ips = onvif_discover();
-    foreach ($ips as $ip) {
-        $cameras[] = ['ip' => $ip, 'online' => camera_online($ip, $CAMERA_PORTS)];
+    $seen = [];
+    // 1) caméras qui répondent à la découverte ONVIF
+    foreach (onvif_discover() as $ip) {
+        $cameras[] = ['ip' => $ip, 'online' => camera_online($ip, $CAMERA_PORTS), 'tag' => 'ONVIF'];
+        $seen[$ip] = true;
+    }
+    // 2) toutes les caméras reliées au routeur (ports caméra ouverts),
+    //    y compris celles qui ne répondent pas au multicast ONVIF
+    foreach (lan_scan($LAN_PREFIX, $CAMERA_PORTS) as $ip) {
+        if (isset($seen[$ip])) continue;
+        $seen[$ip] = true;
+        $cameras[] = ['ip' => $ip, 'online' => camera_online($ip, $CAMERA_PORTS), 'tag' => 'LAN'];
     }
     $folders = nextcloud_list($NEXTCLOUD);
 }
@@ -193,6 +301,7 @@ if ($authed) {
     <?php if ($info): ?><div class="ok"><?= htmlspecialchars($info) ?></div><?php endif; ?>
     <form method="post" style="margin-bottom:12px">
       <input type="hidden" name="action" value="send_code">
+      <input type="hidden" name="csrf" value="<?= htmlspecialchars($csrf) ?>">
       <div class="row">
         <input type="email" name="email" placeholder="Votre email" required>
         <button type="submit" style="flex:0 0 auto">Envoyer le code</button>
@@ -200,6 +309,7 @@ if ($authed) {
     </form>
     <form method="post">
       <input type="hidden" name="action" value="verify">
+      <input type="hidden" name="csrf" value="<?= htmlspecialchars($csrf) ?>">
       <div class="row">
         <input type="text" name="code" placeholder="Code reçu par email" required>
         <button type="submit" style="flex:0 0 auto">Se connecter</button>
@@ -210,7 +320,7 @@ if ($authed) {
   <div class="card">
     <div style="display:flex;justify-content:space-between;align-items:center">
       <b>Connecté : <?= htmlspecialchars($_SESSION['auth']) ?></b>
-      <form method="post"><input type="hidden" name="action" value="logout"><button class="btn-secondary">Déconnexion</button></form>
+      <form method="post"><input type="hidden" name="action" value="logout"><input type="hidden" name="csrf" value="<?= htmlspecialchars($csrf) ?>"><button class="btn-secondary">Déconnexion</button></form>
     </div>
   </div>
 
@@ -226,7 +336,7 @@ if ($authed) {
             <b>Caméra <?= htmlspecialchars($c['ip']) ?></b><br>
             <span class="muted"><?= $c['online'] ? 'En ligne' : 'Hors ligne' ?></span>
           </div>
-          <span class="tag">ONVIF</span>
+          <span class="tag"><?= htmlspecialchars($c['tag']) ?></span>
         </div>
       <?php endforeach; ?>
     <?php endif; ?>
@@ -240,7 +350,9 @@ if ($authed) {
       <?php foreach ($folders as $f): ?>
         <div class="cam">
           <div style="flex:1"><b><?= htmlspecialchars($f) ?></b></div>
-          <a class="tag" href="http://192.168.100.199/nextcloud/index.php/apps/files/?dir=/Camera/<?= rawurlencode($f) ?>" target="_blank">Ouvrir</a>
+          <?php if ($nc_open): ?>
+          <a class="tag" href="<?= htmlspecialchars($nc_open . rawurlencode($f)) ?>" target="_blank">Ouvrir</a>
+          <?php endif; ?>
         </div>
       <?php endforeach; ?>
     <?php endif; ?>

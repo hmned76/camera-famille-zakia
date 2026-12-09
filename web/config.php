@@ -35,3 +35,10 @@ $NEXTCLOUD = [
 // --- Réseau ---
 $LAN_PREFIX = '192.168.100.';   // plage du routeur (192.168.100.1)
 $CAMERA_PORTS = [80, 554, 8080, 8899]; // ports testés pour le statut "en ligne"
+
+// --- Surcharge locale (récels réels, NON versionnée sur GitHub) ---
+// Créez web/config.local.php pour renseigner les vrais emails/SMTP/mot de passe
+// sans jamais les pousser sur GitHub (config.local.php est ignoré par git).
+if (is_file(__DIR__ . '/config.local.php')) {
+    require __DIR__ . '/config.local.php';
+}

@@ -47,11 +47,27 @@ public class AddScanActivity extends AppCompatActivity {
         SdkBridge.searchLan(found -> runOnUiThread(() -> {
             b.setEnabled(true);
             adapter.items.clear();
-            adapter.items.addAll(found);
+            for (SdkBridge.Found f : found) adapter.items.add(f);
             adapter.notifyDataSetChanged();
             status.setText(found.isEmpty()
-                    ? "Aucune caméra trouvée. Vérifie que la caméra est allumée et sur le même Wi-Fi."
-                    : found.size() + " caméra(s) trouvée(s) — touche pour ajouter");
+                    ? "Recherche P2P terminée — scan du réseau du routeur en cours..."
+                    : found.size() + " caméra(s) P2P trouvée(s) — touche pour ajouter");
+        }));
+        // Détection de n'importe quelle caméra branchée sur le routeur (192.168.100.x)
+        LanScanner.scan(ips -> runOnUiThread(() -> {
+            for (String ip : ips) {
+                boolean exists = false;
+                for (SdkBridge.Found f : adapter.items)
+                    if (ip.equals(f.ip)) { exists = true; break; }
+                if (!exists) {
+                    SdkBridge.Found item = new SdkBridge.Found("LAN-" + ip, ip, -1);
+                    adapter.items.add(item);
+                }
+            }
+            adapter.notifyDataSetChanged();
+            status.setText(adapter.items.isEmpty()
+                    ? "Aucune caméra trouvée. Vérifie que la caméra est allumée et branchée sur le routeur."
+                    : adapter.items.size() + " caméra(s) trouvée(s) — touche pour ajouter");
         }));
     }
 
@@ -66,8 +82,23 @@ public class AddScanActivity extends AppCompatActivity {
             h.uid.setText(f.uid);
             h.ip.setText("IP : " + f.ip);
             h.itemView.setOnClickListener(v -> {
-                store.add(f.uid, f.uid);
-                Toast.makeText(AddScanActivity.this, "Caméra ajoutée : " + f.uid, Toast.LENGTH_SHORT).show();
+                new AlertDialog.Builder(AddScanActivity.this)
+                        .setTitle(f.uid)
+                        .setItems(new CharSequence[]{
+                                "Ajouter à la liste",
+                                "Configurer le Wi-Fi (connecter la caméra au routeur)"
+                        }, (d, w) -> {
+                            if (w == 0) {
+                                String name = (f.ip == null || f.ip.isEmpty()) ? f.uid : "Caméra " + f.ip;
+                                store.add(f.uid, name);
+                                Toast.makeText(AddScanActivity.this, "Caméra ajoutée : " + name, Toast.LENGTH_SHORT).show();
+                            } else {
+                                startActivity(new android.content.Intent(AddScanActivity.this, WifiCfgActivity.class)
+                                        .putExtra("uid", f.uid));
+                            }
+                        })
+                        .setNegativeButton("Annuler", null)
+                        .show();
             });
         }
         @Override public int getItemCount() { return items.size(); }

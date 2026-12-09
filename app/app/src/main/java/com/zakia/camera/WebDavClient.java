@@ -174,9 +174,11 @@ public class WebDavClient {
     }
 
     /** Crée les dossiers (MKCOL) manquants d'un chemin relatif sous rootBase. */
-    public static void ensureFolders(String rootBase, String user, String pass, String relative) {
+    public static void ensureFolders(String rootBase, String user, String pass, String relative, SimpleCallback cb) {
         new Thread(() -> {
             String path = "";
+            boolean ok = true;
+            String message = "OK";
             for (String seg : relative.split("/")) {
                 if (seg.isEmpty()) continue;
                 path += "/" + seg;
@@ -186,9 +188,20 @@ public class WebDavClient {
                             .header("Authorization", auth(user, pass))
                             .method("MKCOL", RequestBody.create(new byte[0], null))
                             .build();
-                    try (Response resp = CLIENT.newCall(req).execute()) { }
-                } catch (Exception ignored) { }
+                    try (Response resp = CLIENT.newCall(req).execute()) {
+                        int code = resp.code();
+                        // 201 = créé, 405 = existe déjà, 301 = redirection (dossier existant avec un autre nom)
+                        if (code != 201 && code != 405 && code != 301) {
+                            ok = false; message = "MKCOL " + path + " : HTTP " + code;
+                            break;
+                        }
+                    }
+                } catch (Exception ex) {
+                    ok = false; message = "MKCOL " + path + " : " + ex.getMessage();
+                    break;
+                }
             }
+            if (cb != null) cb.onDone(ok, message);
         }, "webdav-mkcol").start();
     }
 

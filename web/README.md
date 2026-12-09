@@ -13,6 +13,7 @@ Portail web sécurisé, hébergé sur ton serveur Linux (`192.168.100.199`), pou
 |---|---|
 | `index.php` | page de connexion + tableau de bord |
 | `config.php` | emails autorisés, SMTP, Nextcloud, réseau |
+| `.htaccess` | bloque l'accès direct à `config.php` (copié par `install.sh`) |
 | `install.sh` | installation automatique sur Ubuntu/Apache |
 
 ## Installation (sur le serveur)

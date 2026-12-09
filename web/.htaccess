@@ -1,0 +1,6 @@
+# Camera Famille Zakia — protections Apache
+# Empêche toute lecture directe de la configuration (emails, SMTP, Nextcloud).
+<Files "config.php">
+    Require all denied
+</Files>
+Options -Indexes
