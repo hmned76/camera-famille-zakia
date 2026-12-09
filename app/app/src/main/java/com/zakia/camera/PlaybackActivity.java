@@ -15,14 +15,22 @@ import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 import java.io.File;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
-/** Lecture des anciens enregistrements (détections de mouvement) d'une caméra. */
+/**
+ * Lecture des enregistrements Nextcloud — navigation complète :
+ * - racine Camera/ : tous les dossiers (Caméra 1, Caméra 2… peu importe le nom)
+ * - clic sur un dossier : entre et liste son contenu (dates, fichiers)
+ * - bouton retour du téléphone : remonte d'un niveau
+ * - clic sur un fichier vidéo : téléchargé puis ouvert dans le lecteur
+ */
 public class PlaybackActivity extends AppCompatActivity {
 
     private String uid, name;
     private RecAdapter adapter;
     private CameraStore store;
+    private String currentPath = ""; // chemin relatif sous Camera/
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -42,29 +50,55 @@ public class PlaybackActivity extends AppCompatActivity {
         load();
     }
 
-    private void load() {
-        TextView status = findViewById(R.id.tv_status);
-        status.setText("Chargement depuis Nextcloud...");
-        // Dossier nommé comme la caméra (ex: Camera/Caméra 1/)
-        String folder = PlaybackActivity.safeFolderName(name != null && !name.isEmpty() ? name : uid);
+    /** Chemin WebDAV du dossier courant. */
+    private String currentUrl() {
         String base = store.ncBase();
         if (base == null || base.isEmpty()) base = WebDavClient.buildBase(store.ncUrl(), store.ncUser());
-        String url = base + folder + "/";
+        return base + currentPath;
+    }
+
+    private void load() {
+        TextView status = findViewById(R.id.tv_status);
+        status.setText(currentPath.isEmpty()
+                ? "Chargement des enregistrements depuis Nextcloud..."
+                : "Ouverture de « " + currentPath + " »...");
+        String url = currentUrl();
         WebDavClient.list(url, store.ncUser(), store.ncPass(), (ok, entries, message) -> runOnUiThread(() -> {
-            adapter.items.clear();
-            adapter.items.addAll(entries);
-            adapter.notifyDataSetChanged();
-            if (ok) {
-                status.setText(entries.isEmpty()
-                        ? "Aucun enregistrement dans le dossier « " + folder + " »."
-                        : entries.size() + " enregistrement(s) — dossier « " + folder + " »");
-            } else {
-                status.setText("Dossier « " + folder + " » introuvable ou erreur : " + message);
+            if (!ok) {
+                status.setText("Erreur Nextcloud : " + message
+                        + "\n\nVérifie les réglages (engrenage ⚙ de l'accueil) :"
+                        + "\n- Wi-Fi/VPN vers le serveur .199"
+                        + "\n- utilisateur + mot de passe d'application");
+                return;
             }
+            // Trier : dossiers (dates) d'abord, puis fichiers
+            List<WebDavClient.Entry> dirs = new ArrayList<>();
+            List<WebDavClient.Entry> files = new ArrayList<>();
+            // PROPFIND renvoie aussi le dossier courant : l'exclure
+            String cur = safeFolderName(currentPath.isEmpty() ? "" : currentPath);
+            for (WebDavClient.Entry e : entries) {
+                if (currentPath.isEmpty() && e.href.endsWith("/Camera/")) continue;
+                if (!currentPath.isEmpty() && e.href.endsWith("/" + currentPath)) continue;
+                (e.size > 0 ? files : dirs).add(e);
+            }
+            Collections.sort(dirs, (a, b) -> b.name.compareTo(a.name)); // plus récent d'abord
+            Collections.sort(files, (a, b) -> b.name.compareTo(a.name));
+
+            List<WebDavClient.Entry> items = new ArrayList<>();
+            items.addAll(dirs);
+            items.addAll(files);
+
+            adapter.items.clear();
+            adapter.items.addAll(items);
+            adapter.notifyDataSetChanged();
+            status.setText(items.isEmpty()
+                    ? "Aucun enregistrement." + (currentPath.isEmpty() ? "" : "\n(dossier « " + currentPath + " »)")
+                    : (currentPath.isEmpty() ? "Caméras/dossiers trouvés : " : "Contenu de « " + currentPath + " » : ")
+                            + items.size() + " élément(s)");
         }));
     }
 
-    /** Nom de dossier sûr pour Nextcloud (nom de la caméra). */
+    /** Nom de dossier sûr pour Nextcloud. */
     public static String safeFolderName(String s) {
         if (s == null || s.trim().isEmpty()) return "Camera";
         return s.trim().replaceAll("[\\\\/:*?\"<>|]", "_");
@@ -78,9 +112,16 @@ public class PlaybackActivity extends AppCompatActivity {
         }
         @Override public void onBindViewHolder(@NonNull VH h, int pos) {
             WebDavClient.Entry e = items.get(pos);
-            h.name.setText(e.name);
-            h.info.setText(e.size > 0 ? (e.size / 1024) + " Ko" : "");
-            h.itemView.setOnClickListener(v -> open(e));
+            h.name.setText((e.size > 0 ? "📄 " : "📁 ") + e.name);
+            h.info.setText(e.size > 0 ? (e.size / 1024 / 1024) + " Mo" : "dossier");
+            h.itemView.setOnClickListener(v -> {
+                if (e.size > 0) open(e);
+                else {
+                    // entrer dans le dossier
+                    currentPath = (currentPath.isEmpty() ? "" : currentPath + "/") + e.name;
+                    load();
+                }
+            });
         }
         @Override public int getItemCount() { return items.size(); }
     }
@@ -88,6 +129,17 @@ public class PlaybackActivity extends AppCompatActivity {
     static class VH extends RecyclerView.ViewHolder {
         TextView name, info;
         VH(View v) { super(v); name = v.findViewById(R.id.tv_rec_name); info = v.findViewById(R.id.tv_rec_info); }
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (!currentPath.isEmpty()) {
+            int slash = currentPath.lastIndexOf('/');
+            currentPath = slash >= 0 ? currentPath.substring(0, slash) : "";
+            load();
+            return;
+        }
+        super.onBackPressed();
     }
 
     private void open(WebDavClient.Entry e) {

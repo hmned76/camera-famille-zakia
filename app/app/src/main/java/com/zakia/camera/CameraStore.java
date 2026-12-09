@@ -87,6 +87,12 @@ public class CameraStore {
     public String ncUser() { return prefs.getString(KEY_NC_USER, ""); }
     public String ncPass() { return prefs.getString(KEY_NC_PASS, ""); }
 
+    // --- Enregistrement sur mouvement ---
+    public boolean motionEnabled() { return prefs.getBoolean("motion_enabled", false); }
+    public void setMotionEnabled(boolean on) {
+        prefs.edit().putBoolean("motion_enabled", on).apply();
+    }
+
     /** URL WebDAV complète validée par le test de connexion (sinon vide). */
     public String ncBase() { return prefs.getString("nc_base", ""); }
     public void setNcBase(String base) { prefs.edit().putString("nc_base", base).apply(); }

@@ -67,10 +67,45 @@
             android:text="Enregistrer" />
     </LinearLayout>
 
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:layout_marginTop="16dp"
+        android:gravity="center_vertical">
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_weight="1"
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Enregistrement sur détection de mouvement"
+                android:textSize="15sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Surveille les caméras en arrière-plan. À chaque mouvement : clip de 15 s envoyé automatiquement dans Nextcloud."
+                android:textSize="12sp"
+                android:textColor="@color/zakia_text_light" />
+        </LinearLayout>
+
+        <androidx.appcompat.widget.SwitchCompat
+            android:id="@+id/sw_motion"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="10dp" />
+    </LinearLayout>
+
     <TextView
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="18dp"
-        android:text="Organisation des enregistrements :\nCamera/&lt;nom de la caméra&gt;/&lt;date&gt;/fichier.mp4"
+        android:text="Organisation des enregistrements :\nCamera/&lt;nom de la caméra&gt;/&lt;date&gt;/clip.avi"
         android:textSize="12sp" />
 </LinearLayout>

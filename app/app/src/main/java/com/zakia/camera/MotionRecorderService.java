@@ -1,0 +1,238 @@
+package com.zakia.camera;
+
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.Service;
+import android.content.Intent;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.os.Build;
+import android.os.IBinder;
+import android.util.Log;
+
+import com.ilnk.IlnkApiMgr;
+import com.ilnk.bean.AV_ParamSetBean;
+import com.ilnk.bean.IntegerBean;
+
+import java.io.File;
+import java.io.FileOutputStream;
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Date;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+
+/**
+ * ENREGISTREMENT SUR DÉTECTION DE MOUVEMENT (le « reste à faire n°2 » du projet) :
+ * - surveille le flux MJPEG de chaque caméra (session P2P du gestionnaire)
+ * - détection de mouvement par comparaison d'images (MotionDetector)
+ * - clip AVI d'environ 15 s → upload automatique Nextcloud
+ *   Camera/<nom caméra>/<date>/clip_HHmmss.avi
+ * - service au premier plan : continue quand l'app est fermée.
+ */
+public class MotionRecorderService extends Service {
+
+    private static final String TAG = "MotionRecorder";
+    private static final int CLIP_MS = 15000;      // durée du clip après détection
+    private static final int COOLDOWN_MS = 30000;  // pause entre deux clips
+    private static final int FPS = 3;             // cadence des caméras PTZD
+
+    /** Une surveillance par caméra. */
+    static class Watch {
+        final String uid, name;
+        final MotionDetector detector = new MotionDetector();
+        final List<byte[]> clipFrames = new ArrayList<>();
+        volatile boolean recording = false;
+        volatile long recordStart = 0;
+        volatile long lastClipEnd = 0;
+        volatile int frames = 0;
+        Watch(String uid, String name) { this.uid = uid; this.name = name; }
+    }
+
+    private final Map<String, Watch> watches = new ConcurrentHashMap<>();
+    private ZakiaApp.SdkVideoListener listener;
+    private CameraStore store;
+    private volatile boolean running = false;
+
+    @Override
+    public void onCreate() {
+        super.onCreate();
+        store = new CameraStore(this);
+        startForeground(1, buildNotification("Surveillance des mouvements active"));
+    }
+
+    @Override
+    public int onStartCommand(Intent intent, int flags, int startId) {
+        running = true;
+        startWatching();
+        return START_STICKY;
+    }
+
+    @Override
+    public void onDestroy() {
+        running = false;
+        if (listener != null) ZakiaApp.removeVideoListener(listener);
+        super.onDestroy();
+    }
+
+    @Override
+    public IBinder onBind(Intent intent) { return null; }
+
+    private void startWatching() {
+        // une surveillance par caméra P2P connue
+        for (CameraStore.Cam c : store.list()) {
+            if (c.uid.startsWith("LAN-") || c.uid.startsWith("ONVIF-")) continue;
+            watches.putIfAbsent(c.uid.toUpperCase(), new Watch(c.uid, c.name));
+        }
+        Log.i(TAG, "Surveillance de " + watches.size() + " caméra(s)");
+
+        // démarrer le flux de chaque caméra (session partagée du gestionnaire)
+        for (Watch w : watches.values()) {
+            StatusBridge.check(w.uid, (uid, online, code) -> {
+                if (online) startStream(w);
+            });
+        }
+
+        // écoute des trames MJPEG de toutes les caméras
+        listener = new ZakiaApp.SdkVideoListener() {
+            @Override public void onH264(String devId, int sit, byte[] buf, int len, int frameType, int param) { }
+
+            @Override public void onMjpg(String devId, byte[] jpg, int len) {
+                Watch w = watches.get(devId.toUpperCase());
+                if (w == null || jpg == null || len <= 0) return;
+                handleFrame(w, jpg, len);
+            }
+        };
+        ZakiaApp.addVideoListener(listener);
+    }
+
+    /** Ouvre le flux vidéo de la caméra (séquence d'init + commande flux). */
+    private void startStream(Watch w) {
+        new Thread(() -> {
+            try {
+                int sit = StatusBridge.sessionFor(w.uid);
+                IlnkApiMgr.AsynCmdSend(w.uid, sit, 0, 17, null);
+                Thread.sleep(250);
+                IlnkApiMgr.AsynCmdSend(w.uid, sit, 1, 5, null);
+                Thread.sleep(250);
+                IlnkApiMgr.AsynCmdSend(w.uid, sit, 1, 7, null);
+                Thread.sleep(250);
+                IlnkApiMgr.AsynCmdSend(w.uid, sit, 0, 1, null);
+                Thread.sleep(250);
+                IlnkApiMgr.AsynCmdSend(w.uid, sit, 1, 6, new AV_ParamSetBean(6, 230));
+                Thread.sleep(400);
+                IntegerBean stream = new IntegerBean();
+                stream.setValue(255); // flux fluide : suffisant pour la détection
+                IlnkApiMgr.SynCmdSend(w.uid, sit, 1, 0, stream);
+                Log.i(TAG, "Flux de surveillance ouvert pour " + w.name + " (sit=" + sit + ")");
+            } catch (Throwable t) {
+                Log.e(TAG, "Ouverture flux " + w.name, t);
+            }
+        }, "motion-stream-" + w.uid).start();
+    }
+
+    private void handleFrame(Watch w, byte[] jpg, int len) {
+        w.frames++;
+        long now = System.currentTimeMillis();
+
+        // image réduite en gris pour la détection
+        int[] gray = decodeGray(jpg, len);
+        boolean motion = w.detector.feed(gray);
+
+        if (motion && !w.recording
+                && now - w.lastClipEnd > COOLDOWN_MS) {
+            w.recording = true;
+            w.recordStart = now;
+            w.clipFrames.clear();
+            Log.i(TAG, "MOUVEMENT détecté sur « " + w.name + " » (score="
+                    + w.detector.getLastScore() + ") → enregistrement");
+        }
+
+        if (w.recording) {
+            synchronized (w.clipFrames) { w.clipFrames.add(jpg.clone()); }
+            if (now - w.recordStart >= CLIP_MS) {
+                w.recording = false;
+                w.lastClipEnd = now;
+                saveAndUpload(w);
+            }
+        }
+    }
+
+    /** Décode le JPEG en grille de gris 32x24 pour la détection. */
+    private static int[] decodeGray(byte[] jpg, int len) {
+        try {
+            BitmapFactory.Options o = new BitmapFactory.Options();
+            o.inSampleSize = 20; // 640x480 → 32x24
+            Bitmap b = BitmapFactory.decodeByteArray(jpg, 0, len, o);
+            if (b == null) return null;
+            Bitmap small = Bitmap.createScaledBitmap(b, MotionDetector.W_FIX, MotionDetector.H_FIX, true);
+            int[] px = new int[small.getWidth() * small.getHeight()];
+            small.getPixels(px, 0, small.getWidth(), 0, 0, small.getWidth(), small.getHeight());
+            int[] gray = new int[px.length];
+            for (int i = 0; i < px.length; i++) {
+                int p = px[i];
+                gray[i] = ((p & 0xFF) * 299 + ((p >> 8) & 0xFF) * 587 + ((p >> 16) & 0xFF) * 114) / 1000;
+            }
+            if (b != small) small.recycle();
+            b.recycle();
+            return gray;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** Écrit le clip AVI et l'envoie vers Nextcloud. */
+    private void saveAndUpload(Watch w) {
+        List<byte[]> frames;
+        synchronized (w.clipFrames) { frames = new ArrayList<>(w.clipFrames); w.clipFrames.clear(); }
+        if (frames.isEmpty()) return;
+
+        new Thread(() -> {
+            try {
+                String date = new SimpleDateFormat("yyyy-MM-dd", Locale.FRANCE).format(new Date());
+                String time = new SimpleDateFormat("HHmmss", Locale.FRANCE).format(new Date());
+                File dir = new File(getExternalFilesDir(""), "clips");
+                if (!dir.exists()) dir.mkdirs();
+                File avi = new File(dir, "clip_" + w.name.replaceAll("[^A-Za-z0-9]", "") + "_" + time + ".avi");
+                try (FileOutputStream os = new FileOutputStream(avi)) {
+                    MjpegAviWriter.write(os, frames, 640, 480, FPS);
+                }
+                Log.i(TAG, "Clip enregistré : " + avi.getAbsolutePath() + " (" + frames.size() + " trames)");
+
+                // upload Nextcloud : Camera/<caméra>/<date>/clip_HHmmss.avi
+                String base = store.ncBase();
+                String user = store.ncUser(), pass = store.ncPass();
+                if (base == null || base.isEmpty()) base = WebDavClient.buildBase(store.ncUrl(), user);
+                if (base.isEmpty() || pass.isEmpty()) {
+                    Log.w(TAG, "Nextcloud non configuré — clip gardé localement : " + avi.getName());
+                    return;
+                }
+                String remote = PlaybackActivity.safeFolderName(w.name) + "/" + date + "/" + avi.getName();
+                new WebDavUploader(base, user, pass).upload(avi, remote, (ok, msg) ->
+                        Log.i(TAG, "Upload " + (ok ? "OK" : "ÉCHEC") + " : " + remote + " (" + msg + ")"));
+            } catch (Throwable t) {
+                Log.e(TAG, "Sauvegarde clip impossible", t);
+            }
+        }, "motion-clip-" + w.uid).start();
+    }
+
+    private Notification buildNotification(String text) {
+        String chId = "zakia_motion";
+        NotificationManager nm = getSystemService(NotificationManager.class);
+        if (Build.VERSION.SDK_INT >= 26 && nm != null) {
+            nm.createNotificationChannel(new NotificationChannel(chId,
+                    "Surveillance mouvement", NotificationManager.IMPORTANCE_LOW));
+        }
+        Notification.Builder b = (Build.VERSION.SDK_INT >= 26)
+                ? new Notification.Builder(this, chId)
+                : new Notification.Builder(this);
+        return b.setContentTitle("Camera Famille Zakia")
+                .setContentText(text)
+                .setSmallIcon(android.R.drawable.ic_menu_camera)
+                .setOngoing(true)
+                .build();
+    }
+}

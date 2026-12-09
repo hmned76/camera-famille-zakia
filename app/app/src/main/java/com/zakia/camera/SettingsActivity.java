@@ -1,11 +1,15 @@
 package com.zakia.camera;
 
+import android.Manifest;
+import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.os.Bundle;
 import android.widget.EditText;
 import android.widget.TextView;
 import android.widget.Toast;
 import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.app.ActivityCompat;
 
 /** Réglages : serveur Nextcloud (sauvegarde legacy : /Camera/<nom caméra>/). */
 public class SettingsActivity extends AppCompatActivity {
@@ -35,6 +39,27 @@ public class SettingsActivity extends AppCompatActivity {
         });
 
         findViewById(R.id.btn_test).setOnClickListener(v -> test());
+
+        // Enregistrement sur mouvement : démarre/arrête le service de surveillance
+        androidx.appcompat.widget.SwitchCompat sw =
+                findViewById(R.id.sw_motion);
+        sw.setChecked(store.motionEnabled());
+        sw.setOnCheckedChangeListener((btn, on) -> {
+            store.setMotionEnabled(on);
+            if (on) {
+                if (android.os.Build.VERSION.SDK_INT >= 33
+                        && ActivityCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
+                                != PackageManager.PERMISSION_GRANTED) {
+                    ActivityCompat.requestPermissions(this,
+                            new String[]{Manifest.permission.POST_NOTIFICATIONS}, 78);
+                }
+                startForegroundService(new Intent(this, MotionRecorderService.class));
+                toast("Surveillance de mouvement activée");
+            } else {
+                stopService(new Intent(this, MotionRecorderService.class));
+                toast("Surveillance de mouvement désactivée");
+            }
+        });
     }
 
     private void save() {
