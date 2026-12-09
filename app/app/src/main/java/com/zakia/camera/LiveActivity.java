@@ -184,8 +184,8 @@ public class LiveActivity extends AppCompatActivity {
         findViewById(R.id.btn_snapshot).setOnClickListener(v -> takeSnapshot());
     }
 
-    /** Bouton PTZ : direction à l'appui (redemandée toutes les 500 ms tant que
-     *  le doigt reste), STOP à 2 variantes au relâchement. */
+    /** Bouton PTZ : direction à l'appui (value=0 — la valeur qui fait VRAIMENT
+     *  bouger la caméra, testée), STOP au relâchement. */
     private void ptzHold(int viewId, int direction) {
         View btn = findViewById(viewId);
         final android.os.Handler h = new android.os.Handler(Looper.getMainLooper());
@@ -193,12 +193,12 @@ public class LiveActivity extends AppCompatActivity {
         btn.setOnTouchListener((v, event) -> {
             switch (event.getAction()) {
                 case MotionEvent.ACTION_DOWN:
-                    cmdPtzSet(0, direction, 10);
+                    cmdPtzSet(0, direction, 0);
                     if (repeater[0] != null) h.removeCallbacks(repeater[0]);
                     repeater[0] = new Runnable() {
                         @Override public void run() {
                             if (!v.isPressed()) return;
-                            cmdPtzSet(0, direction, 10);
+                            cmdPtzSet(0, direction, 0);
                             h.postDelayed(this, 500);
                         }
                     };
@@ -208,9 +208,7 @@ public class LiveActivity extends AppCompatActivity {
                 case MotionEvent.ACTION_UP:
                 case MotionEvent.ACTION_CANCEL:
                     if (repeater[0] != null) { h.removeCallbacks(repeater[0]); repeater[0] = null; }
-                    // 2 variantes de stop : (0,12,0) et (0,12,10)
-                    cmdPtzSet(0, 12, 0);
-                    cmdPtzSet(0, 12, 10);
+                    cmdPtzSet(0, 12, 0); // STOP
                     v.setPressed(false);
                     return true;
             }
