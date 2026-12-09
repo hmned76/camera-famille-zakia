@@ -216,15 +216,19 @@ public class LiveActivity extends AppCompatActivity {
         });
     }
 
+    /** File SÉRIalisée pour les commandes PTZ : si le stop partait avant la
+     *  dernière direction (threads parallèles), la caméra repartait sans fin ! */
+    private static final java.util.concurrent.ExecutorService PTZ_QUEUE =
+            java.util.concurrent.Executors.newSingleThreadExecutor();
+
     /**
      * COMMANDE PTZ CUSTOM 20553 — fidèle à YSxLite PackCustCmd :
      * en-tête de 12 OCTETS {01 0A, cmd, len+4, FF FF, 00 00 00 00}
      * + charge {type, param, value} en gros-boutiste = 24 octets au total.
-     * (Mon ancien paquet de 20 octets — en-tête 8 — était rejeté par la caméra !)
      */
     private void cmdPtzSet(int type, int param, int value) {
         if (!connected) return;
-        new Thread(() -> {
+        PTZ_QUEUE.execute(() -> {
             try {
                 byte[] pkt = new byte[24];
                 pkt[0] = 0x01; pkt[1] = 0x0A;                 // CustCmdStart
@@ -241,7 +245,7 @@ public class LiveActivity extends AppCompatActivity {
             } catch (Throwable t) {
                 Log.e(TAG, "PTZ impossible", t);
             }
-        }, "zakia-ptz").start();
+        });
     }
 
     private static void putIntBE(byte[] a, int off, int v) {
