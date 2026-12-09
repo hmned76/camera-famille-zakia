@@ -57,6 +57,9 @@ public class LiveActivity extends AppCompatActivity {
     private volatile boolean lampOn = false;
     /** Vrai numéro de session de CETTE caméra, capturé sur l'événement status=10. */
     private volatile int liveSit = -1;
+    /** LE sit de la session qui livre réellement les trames vidéo — la source
+     *  la plus fiable pour les commandes (PTZ, lampe, audio, qualité). */
+    private volatile int streamSit = -1;
     private float zoomLevel = 1f;
     /** Rotation de l'image (0/90/180/270) — comme YSxLite rotateValue, mémorisée par caméra. */
     private volatile int rotateValue = 180; // ces caméras livrent l'image inversée par défaut
@@ -424,7 +427,9 @@ public class LiveActivity extends AppCompatActivity {
     }
 
     private int sessionOf() {
-        // le sit capté sur l'événement status=10 de CETTE caméra est le bon
+        // le sit de la session qui livre RÉELLEMENT la vidéo = le plus fiable
+        if (streamSit >= 0) return streamSit;
+        // sinon le sit capté sur l'événement status=10 de cette caméra
         if (liveSit >= 0) return liveSit;
         return StatusBridge.sessionFor(uid);
     }
@@ -439,6 +444,7 @@ public class LiveActivity extends AppCompatActivity {
         videoListener = new ZakiaApp.SdkVideoListener() {
             @Override public void onH264(String devId, int sit, byte[] buf, int len, int frameType, int param) {
                 if (!uid.equalsIgnoreCase(devId) || buf == null || len <= 0) return;
+                if (sit >= 0) streamSit = sit; // LE sit de la session vidéo réelle
                 framesReceived++;
                 synchronized (decHandle) {
                     if (avcDec == null) {
@@ -461,8 +467,9 @@ public class LiveActivity extends AppCompatActivity {
                 }
             }
 
-            @Override public void onMjpg(String devId, byte[] jpg, int len) {
+            @Override public void onMjpg(String devId, int sit, byte[] jpg, int len) {
                 if (!uid.equalsIgnoreCase(devId) || jpg == null || len <= 0) return;
+                if (sit >= 0) streamSit = sit; // LE sit de la session vidéo réelle
                 framesReceived++;
                 android.graphics.Bitmap bmp = android.graphics.BitmapFactory.decodeByteArray(jpg, 0, len);
                 if (bmp == null) return; // trame incomplète : ignorer
@@ -507,6 +514,7 @@ public class LiveActivity extends AppCompatActivity {
                                     return;
                                 }
                                 liveSit = -1; // nouveau sit possible après reconnexion
+                                streamSit = -1;
                                 initSequence();
                                 requestVideo();
                             }));

@@ -100,7 +100,7 @@ public class MotionRecorderService extends Service {
         listener = new ZakiaApp.SdkVideoListener() {
             @Override public void onH264(String devId, int sit, byte[] buf, int len, int frameType, int param) { }
 
-            @Override public void onMjpg(String devId, byte[] jpg, int len) {
+            @Override public void onMjpg(String devId, int sit, byte[] jpg, int len) {
                 Watch w = watches.get(devId.toUpperCase());
                 if (w == null || jpg == null || len <= 0) return;
                 handleFrame(w, jpg, len);

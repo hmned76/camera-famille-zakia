@@ -45,7 +45,7 @@ public class ZakiaApp extends Application {
     public interface SdkVideoListener {
         void onH264(String devId, int sit, byte[] buf, int len, int frameType, int param);
         /** MJPEG (type 2) : la plupart des caméras PTZD envoient des images JPEG. */
-        default void onMjpg(String devId, byte[] jpg, int len) { }
+        default void onMjpg(String devId, int sit, byte[] jpg, int len) { }
     }
     private static final java.util.List<SdkVideoListener> videoListeners = new java.util.ArrayList<>();
 
@@ -54,8 +54,8 @@ public class ZakiaApp extends Application {
     private static void notifyVideo(String devId, int sit, byte[] buf, int len, int frameType, int param) {
         synchronized (videoListeners) { for (SdkVideoListener l : videoListeners) { try { l.onH264(devId, sit, buf, len, frameType, param); } catch (Throwable ignored) {} } }
     }
-    private static void notifyMjpg(String devId, byte[] jpg, int len) {
-        synchronized (videoListeners) { for (SdkVideoListener l : videoListeners) { try { l.onMjpg(devId, jpg, len); } catch (Throwable ignored) {} } }
+    private static void notifyMjpg(String devId, int sit, byte[] jpg, int len) {
+        synchronized (videoListeners) { for (SdkVideoListener l : videoListeners) { try { l.onMjpg(devId, sit, jpg, len); } catch (Throwable ignored) {} } }
     }
 
     @Override
@@ -259,7 +259,7 @@ public class ZakiaApp extends Application {
             notifyVideo(devId, a, buf, d, g, e);
         } else if (c == 2 && buf != null && d > 0) {
             // MJPEG (CB_LiveMjpg chez YSxLite) : la caméra envoie des images JPEG
-            notifyMjpg(devId, buf, d);
+            notifyMjpg(devId, a, buf, d);
         }
     }
 
