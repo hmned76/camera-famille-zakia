@@ -147,6 +147,13 @@ public class LiveActivity extends AppCompatActivity {
             toast(lampOn ? "💡 Lampe allumée" : "💡 Lampe éteinte");
         });
 
+        // ---- Centre/réinitialisation PTZ : débloque le contrôleur de la caméra
+        //      (commande (0,10,10) = CENTER d'YSxLite) ----
+        findViewById(R.id.btn_center).setOnClickListener(v -> {
+            cmdPtzSet(0, 10, 10);
+            toast("🎯 Recentrage envoyé — reteste les flèches");
+        });
+
         // ---- Haut-parleur : écouter le son de la caméra ----
         findViewById(R.id.btn_speaker).setOnClickListener(v -> {
             speakerOn = !speakerOn;
