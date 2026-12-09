@@ -1,0 +1,11 @@
+[Unit]
+Description=Tailscale famille-zakia (2e instance pour les caméras)
+After=network-online.target
+
+[Service]
+ExecStart=/usr/sbin/tailscaled --tun=userspace-networking --socket=/home/mned/famille-zakia.sock --statedir=/home/mned/.config/tailscale-famille --port 41642
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target
