@@ -37,6 +37,18 @@ public class ZakiaApp extends Application {
         synchronized (listeners) { for (SdkEventListener l : listeners) { try { l.onEvent(devId, session, type, buf, len); } catch (Throwable ignored) {} } }
     }
 
+    /** Écouteur des trames vidéo H264 (iLnk_DataBlock type 0 — CB_LiveH264 d'YSxLite). */
+    public interface SdkVideoListener {
+        void onH264(String devId, int sit, byte[] buf, int len, int frameType, int param);
+    }
+    private static final java.util.List<SdkVideoListener> videoListeners = new java.util.ArrayList<>();
+
+    public static void addVideoListener(SdkVideoListener l) { synchronized (videoListeners) { videoListeners.add(l); } }
+    public static void removeVideoListener(SdkVideoListener l) { synchronized (videoListeners) { videoListeners.remove(l); } }
+    private static void notifyVideo(String devId, int sit, byte[] buf, int len, int frameType, int param) {
+        synchronized (videoListeners) { for (SdkVideoListener l : videoListeners) { try { l.onH264(devId, sit, buf, len, frameType, param); } catch (Throwable ignored) {} } }
+    }
+
     @Override
     public void onCreate() {
         super.onCreate();
@@ -152,6 +164,11 @@ public class ZakiaApp extends Application {
     }
 
     public void iLnk_DataBlock(String devId, int a, int b, int c, byte[] buf, int d, int e, int f, int g, int h) {
+        // c == 0 → flux vidéo H264 (CB_LiveH264 chez YSxLite) :
+        // d = longueur, g = frameType, e = param du décodeur
+        if (c == 0 && buf != null && d > 0) {
+            notifyVideo(devId, b, buf, d, g, e);
+        }
     }
 
     public void iLnk_CmdRecv(String devId, int a, int b, byte[] buf, int len) {

@@ -35,9 +35,19 @@ public class StatusBridge {
      */
     /** UID actuellement en cours de vérification (évite les doubles sessions). */
     private static final java.util.Set<String> checking = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    /** Dernière tentative par UID (anti-martèlement : le serveur P2P ralentit si on abuse). */
+    private static final java.util.Map<String, Long> lastAttempt = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final long RETRY_COOLDOWN_MS = 30000;
 
     public static void check(String uid, CheckCallback cb) {
         if (!checking.add(uid)) { cb.onDone(uid, false, -995); return; } // déjà en cours
+        Long last = lastAttempt.get(uid);
+        if (last != null && System.currentTimeMillis() - last < RETRY_COOLDOWN_MS) {
+            checking.remove(uid);
+            cb.onDone(uid, false, -994); // trop tôt pour retenter
+            return;
+        }
+        lastAttempt.put(uid, System.currentTimeMillis());
         new Thread(() -> {
             int status = -999;
             try {
@@ -81,10 +91,11 @@ public class StatusBridge {
                 Log.d(TAG, "status(" + uid + ")=" + status);
             } catch (Throwable t) {
                 Log.e(TAG, "check failed " + uid, t);
-            } finally {
                 try { IlnkApiMgr.DevDisconnect(uid); } catch (Throwable ignored) { }
-                checking.remove(uid);
             }
+            checking.remove(uid);
+            // Si la session est ÉTABLIE (10), on la GARDE ouverte comme YSxLite :
+            // la caméra reste joignable et le serveur ne nous bloque pas.
             final int st = status;
             cb.onDone(uid, st == 10, st);
         }, "zakia-status").start();

@@ -45,12 +45,32 @@ public class MainActivity extends AppCompatActivity {
                 startActivity(new android.content.Intent(this, SettingsActivity.class)));
     }
 
+    private final android.os.Handler retryHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+    private Runnable retryCheck;
+
     @Override
     protected void onResume() {
         super.onResume();
         adapter.reload();
-        checkStatusLan();
+        scheduleStatusCheck();
         autoDiscover();
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        if (retryCheck != null) retryHandler.removeCallbacks(retryCheck);
+    }
+
+    /** Le SDK P2P met ~15 s à s'initialiser : on relance la vérification jusqu'à ce qu'il soit prêt. */
+    private void scheduleStatusCheck() {
+        if (ZakiaApp.isSdkReady()) {
+            checkStatusLan();
+            return;
+        }
+        if (retryCheck != null) retryHandler.removeCallbacks(retryCheck);
+        retryCheck = this::scheduleStatusCheck;
+        retryHandler.postDelayed(retryCheck, 4000);
     }
 
     /** Ajoute automatiquement toute caméra trouvée sur le réseau (routeur .1). */
@@ -122,6 +142,7 @@ public class MainActivity extends AppCompatActivity {
         //    DevQuery au serveur P2P) — indépendant de la découverte LAN
         for (CameraStore.Cam c : store.list()) {
             if (c.uid.startsWith("LAN-") || c.uid.startsWith("ONVIF-")) continue; // pas des UID P2P
+            if (store.isOnline(c.uid)) continue; // déjà verte : ne pas re-sonder
             StatusBridge.check(c.uid, (uid, online, status) -> runOnUiThread(() -> {
                 Log.d("MainActivity", "status " + uid + " online=" + online + " code=" + status);
                 store.setOnline(uid, online);
