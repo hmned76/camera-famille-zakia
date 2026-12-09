@@ -122,11 +122,43 @@ pour garder la mémoire du travail (décisions, essais, résultats).
 6. **`WebDavUploader` réécrit sur OkHttp** : HttpURLConnection refusait MKCOL
    (leçon de la discussion). `ensureFolders` signifie maintenant son résultat.
 
-### Corrections portail web
+## 9. Trouvailles du test croisé YSxLite vs notre app (09/12, soirée)
 
-7. Scan LAN 192.168.100.2→254 côté serveur (fusion avec ONVIF, tags ONVIF/LAN).
-8. Anti force-brute : code OTP limité à 5 essais, renvoi espacé de 30 s.
-9. CSRF sur les 3 formulaires, `session_regenerate_id` à la connexion, cookies httponly.
-10. Découverte ONVIF mise en cache 30 s (page plus rapide).
-11. Lien « Ouvrir » Nextcloud déduit de `config.php` (plus d'URL en dur).
-12. `.htaccess` bloquant l'accès direct à `config.php` (copié par `install.sh`).
+Décodage complet de YSxLite (APK extraite du téléphone, décompilée avec jadx) :
+
+1. **La LED d'YSxLite ne fait PAS DevConnect** : le statut vient de
+   `iLnk_Event type=0` → `UpdateDevStatus(did, status, session)` →
+   `device.setStatus(status)` — exactement ce que notre app recevait déjà.
+2. **Le gestionnaire `IlnkP2pNodesMgr`** (MyApp.gFriendsMgr) est créé avec
+   `new IlnkP2pNodesMgr(ctx, myDID)` où `myDID = IlnkUtils.formatP2pID(param.getP2pID())`
+   après P2pInit. Les caméras y sont ajoutées via `gDevlistAddDevs`/`gDevlistAddDev`.
+3. **Le mot de passe par défaut des caméras est `admin`** (`IlnkConstant.DEFAULT_DEV_PWD`).
+   YSxLite fait `ilnkDevice.setPwd(pwdSauvegardé)` avant chaque session ; sans mot
+   de passe la session reste bloquée (statut 3 = connexion en cours, jamais 10).
+4. YSxLite utilise `DevQuery(uid)` pour interroger le serveur P2P sans ouvrir de
+   session (polling 5 s via `startFrdlistStatusChkTh`), et lit `gDevStatusGet`.
+
+### LE DÉBLOQUEMENT FINAL (18h37 — les 2 caméras status=10 ✅)
+
+Les logs ont révélé les 2 vraies causes :
+
+1. **MAUVAIS SERVEUR P2P** : le SDK extrait un préfixe de 2 lettres de l'UID
+   (« PT » pour PTZD…). Notre liste SvrAdd ne contenait pas « PT » → la requête
+   partait sur le serveur PAR DÉFAUT (EKTDRORE…) et la caméra restait à 1→0.
+   YSxLite a la liste complète (« PT », « TP », « PIX », « UM », « LN »…) → bon
+   serveur PYF (SWPNPDPF…). **Correction : liste SvrAdd complète copiée d'YSxLite.**
+2. **MOT DE PASSE VIDE** : les caméras exigent « admin » (DEFAULT_DEV_PWD).
+   YSxLite fait `ilnkDevice.setPwd(pwdSauvegardé)` avant chaque session ; sans lui
+   la session restait bloquée à 3. **Correction : buildDevice(uid, uid, "admin").**
+3. **Lecture du statut** : il faut écouter l'événement de session (iLnk_Event
+   type 0, mis à jour en < 0,4 s), pas gDevStatusGet (jamais mis à jour par le SDK).
+
+Résultat final : `DevQuery ret=19, DevConnect ret=0` → `status=10` en 0,4 s
+pour PTZD156189HOKOU et PTZD157159LZYDD → LED vertes, même en 4G.
+
+### IP des caméras (révélées par l'événement type=7 du SDK)
+
+- PTZD156189HOKOU → 192.168.100.100
+- PTZD157159LZYDD → 192.168.100.107
+(elles sont sur le réseau mais invisibles au scan : isolation Wi-Fi du point
+d'accès « Virgin » — seul le P2P les atteint, comme prévu dans la discussion.)

@@ -118,23 +118,28 @@ public class MainActivity extends AppCompatActivity {
     /** LED : vert si la caméra répond via P2P (fonctionne aussi en 5G), sinon vert sur LAN, sinon rouge. */
     private void checkStatusLan() {
         if (!ZakiaApp.isSdkReady()) { return; }
-        // 1) détection LAN rapide (marque vert si trouvé)
+        // 1) vérification P2P de TOUTES les caméras immédiatement (mécanique YSxLite :
+        //    DevQuery au serveur P2P) — indépendant de la découverte LAN
+        for (CameraStore.Cam c : store.list()) {
+            if (c.uid.startsWith("LAN-") || c.uid.startsWith("ONVIF-")) continue; // pas des UID P2P
+            StatusBridge.check(c.uid, (uid, online, status) -> runOnUiThread(() -> {
+                Log.d("MainActivity", "status " + uid + " online=" + online + " code=" + status);
+                store.setOnline(uid, online);
+                adapter.notifyStatusChanged();
+            }));
+        }
+        // 2) détection LAN rapide (marque vert si trouvé sur le Wi-Fi local)
         SdkBridge.searchLan(found -> runOnUiThread(() -> {
+            boolean changed = false;
             for (CameraStore.Cam c : store.list()) {
                 for (SdkBridge.Found f : found) {
-                    if (f.uid.equalsIgnoreCase(c.uid)) { store.setOnline(c.uid, true); }
+                    if (f.uid.equalsIgnoreCase(c.uid) && !store.isOnline(c.uid)) {
+                        store.setOnline(c.uid, true);
+                        changed = true;
+                    }
                 }
             }
-            adapter.notifyStatusChanged();
-            // 2) vérification P2P distante pour celles qui restent rouges (5G inclus)
-            for (CameraStore.Cam c : store.list()) {
-                if (store.isOnline(c.uid)) continue;
-                StatusBridge.check(c.uid, (uid, online, status) -> runOnUiThread(() -> {
-                    Log.d("MainActivity", "status " + uid + " online=" + online + " code=" + status);
-                    store.setOnline(uid, online);
-                    adapter.notifyStatusChanged();
-                }));
-            }
+            if (changed) adapter.notifyStatusChanged();
         }));
     }
 
@@ -145,6 +150,10 @@ public class MainActivity extends AppCompatActivity {
 
     /** Caméras déjà connues (récupérées de l'historique YSxLite du téléphone). */
     private void seedDefaultCameras() {
+        // Nettoyage : faux positifs ajoutés par les premiers tests
+        // (PC serveur .199, Pi-hole .237, téléphone .29 — aucun n'est une caméra)
+        for (String junk : new String[]{"LAN-192.168.100.29", "LAN-192.168.100.199", "LAN-192.168.100.237"})
+            store.remove(junk);
         if (!store.list().isEmpty()) return;
         store.add("PTZD157159LZYDD", "Caméra 1");
         store.add("PTZD156189HOKOU", "Caméra 2");

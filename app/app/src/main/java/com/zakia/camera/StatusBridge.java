@@ -3,6 +3,7 @@ package com.zakia.camera;
 import android.util.Log;
 import com.ilnk.IlnkApiMgr;
 import com.ilnk.bean.IlnkDevice;
+import com.ilnk.constants.IlnkConstant;
 import com.ilnk.utils.IlnkUtils;
 
 import java.util.concurrent.CountDownLatch;
@@ -17,66 +18,75 @@ public class StatusBridge {
 
     private static final String TAG = "StatusBridge";
 
-    /** Statuts de session reçus du SDK (calibrés sur le terrain). */
-    private static final java.util.Map<String, AtomicInteger> lastStatus = new java.util.concurrent.ConcurrentHashMap<>();
-
     /** Appelé par ZakiaApp.iLnk_Event quand type == 0 (statut de session). */
     static void onSessionEvent(String devId, int status) {
-        AtomicInteger a = lastStatus.get(devId);
-        if (a != null) { a.set(status); Log.d(TAG, "session dev=" + devId + " status=" + status); }
+        Log.d(TAG, "session dev=" + devId + " status=" + status);
     }
 
     public interface CheckCallback {
         void onDone(String uid, boolean online, int status);
     }
 
-    /** Test de connexion rapide (sans flux vidéo). */
+    /**
+     * Test de connexion — MÉCANIQUE YSxLite complète :
+     * 1. DevQuery : le serveur P2P est interrogé (bon serveur PYF pour « PT »)
+     * 2. DevConnect avec le mot de passe « admin » : la session s'établit
+     * 3. le statut passe à 10 (caméra en ligne) → LED verte
+     */
+    /** UID actuellement en cours de vérification (évite les doubles sessions). */
+    private static final java.util.Set<String> checking = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
     public static void check(String uid, CheckCallback cb) {
+        if (!checking.add(uid)) { cb.onDone(uid, false, -995); return; } // déjà en cours
         new Thread(() -> {
             int status = -999;
-            boolean connected = false;
             try {
                 if (!ZakiaApp.isSdkReady()) { cb.onDone(uid, false, -998); return; }
+                if (ZakiaApp.nodesMgr == null) { cb.onDone(uid, false, -996); return; }
 
-                IlnkDevice dev = IlnkUtils.buildDevice(uid, uid, "");
+                IlnkDevice dev = IlnkUtils.buildDevice(uid, uid, IlnkConstant.DEFAULT_DEV_PWD);
                 if (dev == null) { cb.onDone(uid, false, -997); return; }
+                dev.setAutoConn(5);
+                if (!ZakiaApp.nodesMgr.gDevlistAddDev(dev)) {
+                    IlnkDevice existing = ZakiaApp.nodesMgr.gDeviceGet(0, uid, 0);
+                    if (existing != null) {
+                        existing.setPwd(IlnkConstant.DEFAULT_DEV_PWD);
+                        existing.setAutoConn(5);
+                        ZakiaApp.nodesMgr.gDevListUpdateOne(existing);
+                    }
+                }
 
-                AtomicInteger slot = new AtomicInteger(-999);
-                lastStatus.put(uid, slot);
-
+                // écouteur de l'événement de session (type 0) — MÉCANIQUE YSxLite :
+                // c'est LUI qui porte le statut (10 = caméra en ligne)
                 CountDownLatch latch = new CountDownLatch(1);
-                // L'écouteur est enregistré AVANT DevConnect : l'événement de
-                // session peut arriver dès la fin de l'appel DevConnect.
+                AtomicInteger slot = new AtomicInteger(-999);
                 ZakiaApp.SdkEventListener listener = (devId, session, type, buf, len) -> {
-                    if (type == 0 && uid.equalsIgnoreCase(devId)) {
-                        int s = slot.get();
-                        // Dans le SDK, status == 10 = caméra réellement connectée (prête)
+                    if (type == 0 && uid.equalsIgnoreCase(devId) && buf != null && len >= 4) {
+                        int s = java.nio.ByteBuffer.wrap(buf).order(java.nio.ByteOrder.LITTLE_ENDIAN).getInt();
+                        slot.set(s);
                         if (s == 10) latch.countDown();
                     }
                 };
                 ZakiaApp.addListener(listener);
                 try {
-                    int ret = IlnkApiMgr.DevConnect(dev, 0);
-                    Log.d(TAG, "DevConnect(" + uid + ") ret=" + ret);
-
-                    // la connexion P2P peut prendre plusieurs secondes
-                    latch.await(10, TimeUnit.SECONDS);
-                    status = slot.get();
-                    connected = (status == 10);
+                    int qret = IlnkApiMgr.DevQuery(uid);
+                    int cret = IlnkApiMgr.DevConnect(dev, 0);
+                    Log.d(TAG, "DevQuery(" + uid + ") ret=" + qret + ", DevConnect ret=" + cret);
+                    // la session progresse (1 → 2 → 10) : la réponse arrive en < 1 s
+                    latch.await(15, TimeUnit.SECONDS);
                 } finally {
-                    // Retirer l'écouteur : sinon la liste grossit à chaque
-                    // vérification (fuite de mémoire + callbacks en double).
                     ZakiaApp.removeListener(listener);
                 }
+                status = slot.get();
+                Log.d(TAG, "status(" + uid + ")=" + status);
             } catch (Throwable t) {
                 Log.e(TAG, "check failed " + uid, t);
             } finally {
                 try { IlnkApiMgr.DevDisconnect(uid); } catch (Throwable ignored) { }
-                lastStatus.remove(uid);
+                checking.remove(uid);
             }
-            final boolean ok = connected;
             final int st = status;
-            cb.onDone(uid, ok, st);
+            cb.onDone(uid, st == 10, st);
         }, "zakia-status").start();
     }
 }

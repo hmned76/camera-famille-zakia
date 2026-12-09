@@ -4,6 +4,7 @@ import android.app.Application;
 import android.content.Context;
 import android.util.Log;
 import com.ilnk.IlnkApiMgr;
+import com.ilnk.IlnkP2pNodesMgr;
 import com.ilnk.bean.P2pParamBean;
 import com.ilnk.constants.IlnkConstant;
 import com.ilnk.utils.IlnkUtils;
@@ -13,6 +14,9 @@ public class ZakiaApp extends Application {
 
     private static final String TAG = "ZakiaApp";
     private static volatile boolean sdkReady = false;
+
+    /** Gestionnaire P2P d'YSxLite (liste des caméras + statuts du serveur). */
+    public static volatile IlnkP2pNodesMgr nodesMgr;
 
     private static ZakiaApp instance;
 
@@ -59,6 +63,15 @@ public class ZakiaApp extends Application {
                 IlnkConstant.isIlnkLibP2pOK = true;
                 sdkReady = true;
                 addServerStrings();
+                // Gestionnaire de nœuds P2P — MÉCANIQUE YSxLite (MyApp.gFriendsMgr) :
+                // garde la liste des caméras et reçoit leurs statuts du serveur P2P.
+                try {
+                    String myDID = IlnkUtils.formatP2pID(param.getP2pID());
+                    nodesMgr = new IlnkP2pNodesMgr(ctx, myDID);
+                    Log.i(TAG, "IlnkP2pNodesMgr prêt, myDID=" + myDID);
+                } catch (Throwable t) {
+                    Log.e(TAG, "IlnkP2pNodesMgr failed", t);
+                }
                 Log.i(TAG, "SDK P2P prêt");
             }
         } catch (Throwable t) {
@@ -66,7 +79,10 @@ public class ZakiaApp extends Application {
         }
     }
 
-    /** Association type de caméra -> serveur P2P (copie fidèle de YSxLite). */
+    /** Association type de caméra -> serveur P2P — liste COMPLÈTE copiée de YSxLite.
+     *  Le SDK extrait un préfixe de 2 lettres (ex: "PT" pour PTZD…) : sans
+     *  l'entrée exacte, la requête part sur le serveur par défaut et la caméra
+     *  n'est jamais trouvée (statut 1→0 au lieu de 10). */
     private void addServerStrings() {
         IlnkApiMgr.SvrAdd("QL", IlnkConstant.QL_SVRSTR);
         IlnkApiMgr.SvrAdd("YN", IlnkConstant.QL_SVRSTR);
@@ -90,6 +106,26 @@ public class ZakiaApp extends Application {
         IlnkApiMgr.SvrAdd("TBAT", IlnkConstant.PYF_SVRSTR);
         IlnkApiMgr.SvrAdd("TPTZ", IlnkConstant.PYF_SVRSTR);
         IlnkApiMgr.SvrAdd("BA", IlnkConstant.PYF_SVRSTR);
+        // --- entrées manquantes (la cause du blocage à status 1→0) ---
+        IlnkApiMgr.SvrAdd("PT", IlnkConstant.PYF_SVRSTR);   // PTZD… → "PT" !
+        IlnkApiMgr.SvrAdd("TPT", IlnkConstant.PYF_SVRSTR);
+        IlnkApiMgr.SvrAdd("TP", IlnkConstant.PYF_SVRSTR);
+        IlnkApiMgr.SvrAdd("TB", IlnkConstant.PYF_SVRSTR);
+        IlnkApiMgr.SvrAdd("PIX", IlnkConstant.PIX_SVRSTR);
+        IlnkApiMgr.SvrAdd("PIZ", IlnkConstant.PIX_SVRSTR);
+        IlnkApiMgr.SvrAdd("UMH", IlnkConstant.PIX_SVRSTR);
+        IlnkApiMgr.SvrAdd("UMS", IlnkConstant.PIX_SVRSTR);
+        IlnkApiMgr.SvrAdd("UMF", IlnkConstant.PIX_SVRSTR);
+        IlnkApiMgr.SvrAdd("UM", IlnkConstant.PIX_SVRSTR);
+        IlnkApiMgr.SvrAdd("PI", IlnkConstant.PIX_SVRSTR);
+        IlnkApiMgr.SvrAdd("LNA", IlnkConstant.LNK_SVRSTR);
+        IlnkApiMgr.SvrAdd("LNB", IlnkConstant.LNK_SVRSTR);
+        IlnkApiMgr.SvrAdd("LNC", IlnkConstant.LNK_SVRSTR);
+        IlnkApiMgr.SvrAdd("LNZ", IlnkConstant.LNK_SVRSTR);
+        IlnkApiMgr.SvrAdd("LKZ", IlnkConstant.LNK_SVRSTR);
+        IlnkApiMgr.SvrAdd("LK", IlnkConstant.LNK_SVRSTR);
+        IlnkApiMgr.SvrAdd("LN", IlnkConstant.LNK_SVRSTR);
+        IlnkApiMgr.SvrAdd("AX", IlnkConstant.LNK_SVRSTR);
     }
 
     // ================= Callbacks natifs du SDK (JNI) =================
