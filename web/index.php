@@ -261,6 +261,41 @@ if (preg_match('#^(https?://[^/]+)(.*?)/remote\.php#', $NEXTCLOUD['base'], $m)) 
     $nc_open = $m[1] . $m[2] . '/index.php/apps/files/?dir=/Camera/';
 }
 
+/* --------------- Aperçu live : dernière image poussée par le téléphone --------------- */
+function liveimg(string $cam): void {
+    global $NEXTCLOUD;
+    // n'accepter que les noms de dossiers réellement présents dans Nextcloud
+    $known = nextcloud_list($NEXTCLOUD);
+    if (!in_array($cam, $known, true)) {
+        header('Content-Type: image/svg+xml');
+        echo '<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360"><rect width="100%" height="100%" fill="#0E1420"/><text x="50%" y="50%" fill="#9aa2b8" text-anchor="middle" font-family="Arial" font-size="16">Aperçu indisponible — ouvre l\'app pour l\'activer</text></svg>';
+        exit;
+    }
+    $url = preg_replace('#/Camera/$#', '/', $NEXTCLOUD['base']) . rawurlencode($cam) . '/live.jpg';
+    $ch = curl_init($url);
+    curl_setopt_array($ch, [
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_USERPWD => $NEXTCLOUD['user'] . ':' . $NEXTCLOUD['pass'],
+        CURLOPT_TIMEOUT => 8,
+    ]);
+    $data = curl_exec($ch);
+    $code = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    curl_close($ch);
+    if ($code === 200 && $data) {
+        header('Content-Type: image/jpeg');
+        header('Cache-Control: no-cache');
+        echo $data;
+    } else {
+        header('Content-Type: image/svg+xml');
+        echo '<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360"><rect width="100%" height="100%" fill="#0E1420"/><text x="50%" y="50%" fill="#9aa2b8" text-anchor="middle" font-family="Arial" font-size="16">Aperçu indisponible — ouvre l\'app pour l\'activer</text></svg>';
+    }
+    exit;
+}
+
+if ($authed && ($_GET['action'] ?? '') === 'liveimg') {
+    liveimg(trim($_GET['cam'] ?? ''));
+}
+
 /* ------------------------------- Rendu --------------------------------- */
 $cameras = [];
 if ($authed) {
@@ -349,6 +384,9 @@ if ($authed) {
       <b>Connecté : <?= htmlspecialchars($_SESSION['auth']) ?></b>
       <form method="post"><input type="hidden" name="action" value="logout"><input type="hidden" name="csrf" value="<?= htmlspecialchars($csrf) ?>"><button class="btn-secondary">Déconnexion</button></form>
     </div>
+    <?php if (strtolower($_SESSION['auth']) === 'hmned76@gmail.com'): ?>
+    <p style="margin:10px 0 0"><a href="admin.php">⚙️ Administration (emails autorisés, connexion admin)</a></p>
+    <?php endif; ?>
   </div>
 
   <div class="card">
@@ -376,7 +414,12 @@ if ($authed) {
     <?php else: ?>
       <?php foreach ($folders as $f): ?>
         <div class="cam">
-          <div style="flex:1"><b><?= htmlspecialchars($f) ?></b></div>
+          <div style="flex:1">
+            <b><?= htmlspecialchars($f) ?></b><br>
+            <img src="index.php?action=liveimg&cam=<?= rawurlencode($f) ?>&t=<?= time() ?>"
+                 style="width:100%;max-width:420px;border-radius:10px;margin-top:6px"
+                 alt="aperçu <?= htmlspecialchars($f) ?>">
+          </div>
           <?php if ($nc_open): ?>
           <a class="tag" href="<?= htmlspecialchars($nc_open . rawurlencode($f)) ?>" target="_blank">Ouvrir</a>
           <?php endif; ?>

@@ -53,6 +53,7 @@ public class MainActivity extends AppCompatActivity {
     private Runnable retryCheck;
     private ZakiaApp.SdkVideoListener thumbListener;
     private final java.util.Map<String, Long> lastThumbAt = new java.util.HashMap<>();
+    private final java.util.Map<String, Long> lastLivePush = new java.util.HashMap<>();
     private final java.util.Map<String, android.graphics.Bitmap> thumbs = new java.util.HashMap<>();
     private boolean streamsRequested = false;
 
@@ -120,6 +121,7 @@ public class MainActivity extends AppCompatActivity {
         for (CameraStore.Cam c : store.list())
             if (c.uid.equalsIgnoreCase(devId)) { target = c; break; }
         if (target == null) return; // pas une caméra de l'accueil
+        final CameraStore.Cam cam = target;
         String key = target.uid.toUpperCase();
         long now = System.currentTimeMillis();
         Long last = lastThumbAt.get(key);
@@ -139,11 +141,31 @@ public class MainActivity extends AppCompatActivity {
         thumbs.put(key, bmp);
         // persistance : la dernière image reste à l'ouverture suivante
         try {
-            File f = thumbFile(target.uid);
+            File f = thumbFile(cam.uid);
             try (java.io.FileOutputStream os = new java.io.FileOutputStream(f)) {
                 bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 80, os);
             }
         } catch (Throwable ignored) { }
+        // aperçu LIVE sur le site : pousser vers Nextcloud toutes les 30 s
+        Long lastPush = lastLivePush.get(key);
+        if (lastPush == null || now - lastPush > 30000) {
+            lastLivePush.put(key, now);
+            final android.graphics.Bitmap push = bmp;
+            new Thread(() -> {
+                try {
+                    String base = store.ncBase();
+                    String user = store.ncUser(), pass = store.ncPass();
+                    if (base == null || base.isEmpty()) base = WebDavClient.buildBase(store.ncUrl(), user);
+                    if (base.isEmpty() || pass.isEmpty()) return;
+                    File tmp = new File(getCacheDir(), "live_" + cam.uid.replaceAll("[^A-Za-z0-9]", "") + ".jpg");
+                    try (java.io.FileOutputStream os = new java.io.FileOutputStream(tmp)) {
+                        push.compress(android.graphics.Bitmap.CompressFormat.JPEG, 75, os);
+                    }
+                    String remote = PlaybackActivity.safeFolderName(cam.name) + "/live.jpg";
+                    new WebDavUploader(base, user, pass).upload(tmp, remote, null);
+                } catch (Throwable ignored) { }
+            }, "zakia-livepush").start();
+        }
         runOnUiThread(() -> adapter.notifyStatusChanged());
     }
 
