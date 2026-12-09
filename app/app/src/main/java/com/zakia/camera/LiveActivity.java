@@ -110,6 +110,8 @@ public class LiveActivity extends AppCompatActivity {
      *  0 = bas, 1 = haut, 2 = droite, 3 = gauche, 12 = stop.
      *  (Les constantes « PtzDirction » de la doc sont trompeuses — le code
      *  réel de YSxLite inverse haut/bas et gauche/droite.) */
+    /** Bouton PTZ : appui = mouvement (valeur 10 = vitesse, comme les commandes
+     *  centre/original d'YSxLite), relâche = stop. */
     private void wireControls() {
         // ---- PTZ : appui = mouvement, relâche = arrêt (comme YSxLite) ----
         ptzHold(R.id.btn_up, 1);
@@ -150,7 +152,8 @@ public class LiveActivity extends AppCompatActivity {
         // ---- Centre/réinitialisation PTZ : débloque le contrôleur de la caméra
         //      (commande (0,10,10) = CENTER d'YSxLite) ----
         findViewById(R.id.btn_center).setOnClickListener(v -> {
-            cmdPtzSet(0, 10, 10);
+            cmdPtzSet(0, 10, 10);   // variante valeur 10 (vitesse ?)
+            cmdPtzSet(0, 10, 0);    // variante valeur 0
             toast("🎯 Recentrage envoyé — reteste les flèches");
         });
 
@@ -178,18 +181,33 @@ public class LiveActivity extends AppCompatActivity {
         findViewById(R.id.btn_snapshot).setOnClickListener(v -> takeSnapshot());
     }
 
-    /** Bouton PTZ : envoi la direction à l'appui, STOP (12) au relâchement. */
+    /** Bouton PTZ : direction à l'appui (redemandée toutes les 500 ms tant que
+     *  le doigt reste), STOP à 2 variantes au relâchement. */
     private void ptzHold(int viewId, int direction) {
         View btn = findViewById(viewId);
+        final android.os.Handler h = new android.os.Handler(Looper.getMainLooper());
+        final Runnable[] repeater = {null};
         btn.setOnTouchListener((v, event) -> {
             switch (event.getAction()) {
                 case MotionEvent.ACTION_DOWN:
-                    cmdPtzSet(0, direction, 0);
+                    cmdPtzSet(0, direction, 10);
+                    if (repeater[0] != null) h.removeCallbacks(repeater[0]);
+                    repeater[0] = new Runnable() {
+                        @Override public void run() {
+                            if (!v.isPressed()) return;
+                            cmdPtzSet(0, direction, 10);
+                            h.postDelayed(this, 500);
+                        }
+                    };
+                    h.postDelayed(repeater[0], 500);
                     v.setPressed(true);
                     return true;
                 case MotionEvent.ACTION_UP:
                 case MotionEvent.ACTION_CANCEL:
-                    cmdPtzSet(0, 12, 0); // STOP
+                    if (repeater[0] != null) { h.removeCallbacks(repeater[0]); repeater[0] = null; }
+                    // 2 variantes de stop : (0,12,0) et (0,12,10)
+                    cmdPtzSet(0, 12, 0);
+                    cmdPtzSet(0, 12, 10);
                     v.setPressed(false);
                     return true;
             }
@@ -246,7 +264,19 @@ public class LiveActivity extends AppCompatActivity {
                 pkt[8] = (byte) v; pkt[9] = (byte) (v >> 8);
                 pkt[10] = (byte) (v >> 16); pkt[11] = (byte) (v >> 24);
                 IlnkApiMgr.CustCmdSend(uid, sessionOf(), pkt);
-                Log.d(TAG, "Lampe " + (on ? "ON" : "OFF") + " envoyée");
+                Log.d(TAG, "Lampe ON/OFF (4B) envoyée");
+                // VARIANTE 2 : charge 12 octets en GROS-boutiste (comme le PTZ) —
+                // certains firmwares n'acceptent que ce format
+                byte[] pkt2 = new byte[20];
+                pkt2[0] = 0x01; pkt2[1] = 0x0A;
+                pkt2[2] = (byte) (20591 >> 8); pkt2[3] = (byte) 20591;
+                pkt2[4] = 0x00; pkt2[5] = 0x10;   // 12 + 4
+                pkt2[6] = (byte) 0xFF; pkt2[7] = (byte) 0xFF;
+                putIntBE(pkt2, 8, v);             // valeur
+                putIntBE(pkt2, 12, 0);            // réservés (zéros)
+                putIntBE(pkt2, 16, 0);
+                IlnkApiMgr.CustCmdSend(uid, sessionOf(), pkt2);
+                Log.d(TAG, "Lampe ON/OFF (12B) envoyée");
             } catch (Throwable t) {
                 Log.e(TAG, "Lampe impossible", t);
             }
