@@ -2,6 +2,9 @@ package com.zakia.camera;
 
 import android.app.Application;
 import android.content.Context;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
 import android.util.Log;
 import com.ilnk.IlnkApiMgr;
 import com.ilnk.IlnkP2pNodesMgr;
@@ -19,6 +22,7 @@ public class ZakiaApp extends Application {
     public static volatile IlnkP2pNodesMgr nodesMgr;
 
     private static ZakiaApp instance;
+    private ConnectivityManager.NetworkCallback networkCallback;
 
     /** Contexte application accessible partout (multicast lock, etc.). */
     public static ZakiaApp getAppContext() { return instance; }
@@ -53,8 +57,61 @@ public class ZakiaApp extends Application {
     public void onCreate() {
         super.onCreate();
         instance = this;
+        registerNetworkCallback();
         new Thread(this::initSdk, "zakia-sdk-init").start();
     }
+
+    /**
+     * YSxLite redémarre la vérification des nœuds à chaque changement de réseau.
+     * Sans ce callback, le SDK garde parfois l'état Wi‑Fi quand le téléphone passe
+     * en 4G/5G et les caméras restent rouges.
+     */
+    private void registerNetworkCallback() {
+        try {
+            ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm == null) return;
+            networkCallback = new ConnectivityManager.NetworkCallback() {
+                @Override public void onAvailable(Network network) {
+                    super.onAvailable(network);
+                    refreshP2pNetwork("available");
+                }
+
+                @Override public void onCapabilitiesChanged(Network network, NetworkCapabilities caps) {
+                    super.onCapabilitiesChanged(network, caps);
+                    if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
+                        IlnkConstant.crntNet = IlnkConstant.NET_STATUS_WIFI;
+                    } else if (caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) {
+                        IlnkConstant.crntNet = IlnkConstant.NET_STATUS_CELL;
+                    } else {
+                        IlnkConstant.crntNet = IlnkConstant.NET_STATUS_NONE;
+                    }
+                    refreshP2pNetwork("capabilities net=" + IlnkConstant.crntNet);
+                }
+            };
+            cm.registerDefaultNetworkCallback(networkCallback);
+        } catch (Throwable t) {
+            Log.w(TAG, "Network callback unavailable", t);
+        }
+    }
+
+    private void refreshP2pNetwork(String reason) {
+        IlnkP2pNodesMgr manager = nodesMgr;
+        if (!sdkReady || manager == null) return;
+        // ne réagir qu'aux VRAIS changements de type de réseau (Wi-Fi ↔ 4G),
+        // pas à chaque variation de bande passante
+        int net = IlnkConstant.crntNet;
+        if (net == lastRefreshedNet) return;
+        lastRefreshedNet = net;
+        try {
+            Log.i(TAG, "Rafraîchissement P2P après réseau: " + reason + " net=" + net);
+            manager.startFrdlistStatusChkTh();
+            manager.nodeChkAtOnce();
+        } catch (Throwable t) {
+            Log.w(TAG, "P2P network refresh failed", t);
+        }
+    }
+
+    private volatile int lastRefreshedNet = -1;
 
     private void initSdk() {
         try {
@@ -81,6 +138,8 @@ public class ZakiaApp extends Application {
                     String myDID = IlnkUtils.formatP2pID(param.getP2pID());
                     nodesMgr = new IlnkP2pNodesMgr(ctx, myDID);
                     Log.i(TAG, "IlnkP2pNodesMgr prêt, myDID=" + myDID);
+                    nodesMgr.startFrdlistStatusChkTh();
+                    nodesMgr.nodeChkAtOnce();
                 } catch (Throwable t) {
                     Log.e(TAG, "IlnkP2pNodesMgr failed", t);
                 }
@@ -167,7 +226,8 @@ public class ZakiaApp extends Application {
         // c == 0 → flux vidéo H264 (CB_LiveH264 chez YSxLite) :
         // d = longueur, g = frameType, e = param du décodeur
         if (c == 0 && buf != null && d > 0) {
-            notifyVideo(devId, b, buf, d, g, e);
+            // YSxLite transmet le premier entier natif comme session/sit dans CB_LiveH264.
+            notifyVideo(devId, a, buf, d, g, e);
         }
     }
 
@@ -179,7 +239,7 @@ public class ZakiaApp extends Application {
         // type 0 = statut de session (connecté/déconnecté) -> LED à l'accueil
         if (type == 0 && buf != null && len >= 4) {
             int status = java.nio.ByteBuffer.wrap(buf).order(java.nio.ByteOrder.LITTLE_ENDIAN).getInt();
-            StatusBridge.onSessionEvent(devId, status);
+            StatusBridge.onSessionEvent(devId, session, status);
         }
         // Diagnostic : décoder les autres événements (ex: type 10 = 96 octets
         // reçu quand la session passe à 0 — probablement la raison du refus)

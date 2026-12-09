@@ -23,6 +23,7 @@ public class MainActivity extends AppCompatActivity {
     private CameraStore store;
     private CamAdapter adapter;
     private TextView tvCount;
+    private ZakiaApp.SdkEventListener sessionListener;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -52,6 +53,23 @@ public class MainActivity extends AppCompatActivity {
     protected void onResume() {
         super.onResume();
         adapter.reload();
+        sessionListener = (uid, session, type, buf, len) -> {
+            if (type != 0 || buf == null || len < 4) return;
+            int status = java.nio.ByteBuffer.wrap(buf)
+                    .order(java.nio.ByteOrder.LITTLE_ENDIAN).getInt();
+            runOnUiThread(() -> {
+                boolean known = false;
+                for (CameraStore.Cam cam : store.list()) {
+                    if (cam.uid.equalsIgnoreCase(uid)) {
+                        store.setOnline(uid, status == 10);
+                        known = true;
+                        break;
+                    }
+                }
+                if (known && adapter != null) adapter.notifyStatusChanged();
+            });
+        };
+        ZakiaApp.addListener(sessionListener);
         scheduleStatusCheck();
         autoDiscover();
     }
@@ -60,12 +78,18 @@ public class MainActivity extends AppCompatActivity {
     protected void onPause() {
         super.onPause();
         if (retryCheck != null) retryHandler.removeCallbacks(retryCheck);
+        if (sessionListener != null) {
+            ZakiaApp.removeListener(sessionListener);
+            sessionListener = null;
+        }
     }
 
     /** Le SDK P2P met ~15 s à s'initialiser : on relance la vérification jusqu'à ce qu'il soit prêt. */
     private void scheduleStatusCheck() {
         if (ZakiaApp.isSdkReady()) {
             checkStatusLan();
+            retryCheck = this::scheduleStatusCheck;
+            retryHandler.postDelayed(retryCheck, 35000);
             return;
         }
         if (retryCheck != null) retryHandler.removeCallbacks(retryCheck);
