@@ -41,9 +41,11 @@ public class ZakiaApp extends Application {
         synchronized (listeners) { for (SdkEventListener l : listeners) { try { l.onEvent(devId, session, type, buf, len); } catch (Throwable ignored) {} } }
     }
 
-    /** Écouteur des trames vidéo H264 (iLnk_DataBlock type 0 — CB_LiveH264 d'YSxLite). */
+    /** Écouteur des trames vidéo (iLnk_DataBlock — CB_LiveH264/CB_LiveMjpg d'YSxLite). */
     public interface SdkVideoListener {
         void onH264(String devId, int sit, byte[] buf, int len, int frameType, int param);
+        /** MJPEG (type 2) : la plupart des caméras PTZD envoient des images JPEG. */
+        default void onMjpg(String devId, byte[] jpg, int len) { }
     }
     private static final java.util.List<SdkVideoListener> videoListeners = new java.util.ArrayList<>();
 
@@ -51,6 +53,9 @@ public class ZakiaApp extends Application {
     public static void removeVideoListener(SdkVideoListener l) { synchronized (videoListeners) { videoListeners.remove(l); } }
     private static void notifyVideo(String devId, int sit, byte[] buf, int len, int frameType, int param) {
         synchronized (videoListeners) { for (SdkVideoListener l : videoListeners) { try { l.onH264(devId, sit, buf, len, frameType, param); } catch (Throwable ignored) {} } }
+    }
+    private static void notifyMjpg(String devId, byte[] jpg, int len) {
+        synchronized (videoListeners) { for (SdkVideoListener l : videoListeners) { try { l.onMjpg(devId, jpg, len); } catch (Throwable ignored) {} } }
     }
 
     @Override
@@ -203,35 +208,80 @@ public class ZakiaApp extends Application {
     // Le moteur natif (libvdp.so) recherche ces méthodes sur la classe
     // enregistrée via CallbackReg(). Signatures fidèles à l'app d'origine.
 
+    /** Diagnostic temporaire : compter les trames de chaque callback vidéo. */
+    private static final java.util.concurrent.atomic.AtomicInteger[] vidCounters =
+            new java.util.concurrent.atomic.AtomicInteger[6];
+    private static void vidLog(int idx, String what, int len) {
+        java.util.concurrent.atomic.AtomicInteger c = vidCounters[idx];
+        if (c == null) { c = new java.util.concurrent.atomic.AtomicInteger(); vidCounters[idx] = c; }
+        int n = c.incrementAndGet();
+        if (n <= 3 || n % 100 == 0) Log.d("ZakiaApp", "VID[" + what + "] trame " + n + " len=" + len);
+    }
+
     public void iLnk_LiveVideo0(String devId, int session, byte[] buf, int a, int b, int c, int d, int e, int f) {
+        if (buf != null) vidLog(0, "LiveVideo0", buf.length);
         // flux vidéo brut (décodage géré par le SDK)
     }
 
     public void iLnk_LiveVideo(String devId, int a, int session, byte[] buf, int b, int c, int d, int e, int f, int g) {
+        if (buf != null) vidLog(1, "LiveVideo", buf.length);
     }
 
     public void iLnk_H26xVideo(String devId, int a, int session, byte[] buf, int b, int c, int d) {
-    }
-
-    public void iLnk_YuvVideo(String devId, int session, byte[] buf, int a, int b, int c, int d, int e) {
-    }
-
-    public void iLnk_PlayVideo(String devId, int session, byte[] buf, int a, int b, int c, int d, int e) {
-    }
-
-    public void iLnk_DataRecv(String devId, int session, byte[] buf, int len) {
-    }
-
-    public void iLnk_DataBlock(String devId, int a, int b, int c, byte[] buf, int d, int e, int f, int g, int h) {
-        // c == 0 → flux vidéo H264 (CB_LiveH264 chez YSxLite) :
-        // d = longueur, g = frameType, e = param du décodeur
-        if (c == 0 && buf != null && d > 0) {
-            // YSxLite transmet le premier entier natif comme session/sit dans CB_LiveH264.
-            notifyVideo(devId, a, buf, d, g, e);
+        if (buf != null) vidLog(2, "H26xVideo", buf.length);
+        // Certains modèles PYF livrent le H264 ici : router vers le décodeur.
+        if (buf != null && b > 0) {
+            notifyVideo(devId, session, buf, b, c, d);
         }
     }
 
+    public void iLnk_YuvVideo(String devId, int session, byte[] buf, int a, int b, int c, int d, int e) {
+        if (buf != null) vidLog(3, "YuvVideo", buf.length);
+    }
+
+    public void iLnk_PlayVideo(String devId, int session, byte[] buf, int a, int b, int c, int d, int e) {
+        if (buf != null) vidLog(4, "PlayVideo", buf.length);
+    }
+
+    public void iLnk_DataRecv(String devId, int session, byte[] buf, int len) {
+        if (buf != null) vidLog(5, "DataRecv", buf.length);
+    }
+
+    public void iLnk_DataBlock(String devId, int a, int b, int c, byte[] buf, int d, int e, int f, int g, int h) {
+        // Types du SDK (IlnkConstant$CbDataType) : 0=H264, 1=YUV420P, 2=MJPG, 3=H265,
+        // 4/5=lecture distante/locale, 6=audio, 255=custom
+        vidDataType(c, d);
+        if (c == 0 && buf != null && d > 0) {
+            // YSxLite transmet le premier entier natif comme session/sit dans CB_LiveH264.
+            notifyVideo(devId, a, buf, d, g, e);
+        } else if (c == 3 && buf != null && d > 0) {
+            // H265 : même routage, le décodeur matériel s'adapte (IlnkAvDecoder)
+            notifyVideo(devId, a, buf, d, g, e);
+        } else if (c == 2 && buf != null && d > 0) {
+            // MJPEG (CB_LiveMjpg chez YSxLite) : la caméra envoie des images JPEG
+            notifyMjpg(devId, buf, d);
+        }
+    }
+
+    /** Diagnostic : quels types de données la caméra envoie-t-elle ? */
+    private static final java.util.Map<Integer, java.util.concurrent.atomic.AtomicInteger> dataTypes =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    private static void vidDataType(int type, int len) {
+        java.util.concurrent.atomic.AtomicInteger c = dataTypes.computeIfAbsent(type,
+                k -> new java.util.concurrent.atomic.AtomicInteger());
+        int n = c.incrementAndGet();
+        if (n <= 3 || n % 200 == 0) Log.d("ZakiaApp", "DATABLOCK type=" + type + " trame " + n + " len=" + len);
+    }
+
     public void iLnk_CmdRecv(String devId, int a, int b, byte[] buf, int len) {
+        // Diagnostic : voir les commandes reçues de la caméra (ex: 8453 = 159 octets
+        // au moment de la connexion = échange de login chez YSxLite)
+        if (b != 0 && len > 0) {
+            StringBuilder hex = new StringBuilder();
+            if (len <= 64) for (int i = 0; i < len; i++) hex.append(String.format("%02X ", buf[i]));
+            Log.d(TAG, "iLnk_CmdRecv dev=" + devId + " cmdType=" + b + " len=" + len
+                    + (len <= 64 ? " data=" + hex : ""));
+        }
     }
 
     public void iLnk_Event(String devId, int session, int type, byte[] buf, int len) {

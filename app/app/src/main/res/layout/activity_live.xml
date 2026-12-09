@@ -4,6 +4,13 @@
     android:layout_height="match_parent"
     android:background="#000000">
 
+    <ImageView
+        android:id="@+id/iv_mjpg"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:scaleType="fitCenter"
+        android:contentDescription="Vidéo en direct" />
+
     <android.opengl.GLSurfaceView
         android:id="@+id/gl_video"
         android:layout_width="match_parent"

@@ -10,6 +10,7 @@ import android.widget.Toast;
 import androidx.appcompat.app.AppCompatActivity;
 
 import com.ilnk.IlnkApiMgr;
+import com.ilnk.bean.AV_ParamSetBean;
 import com.ilnk.bean.IlnkDevice;
 import com.ilnk.bean.IntegerBean;
 import com.ilnk.constants.IlnkConstant;
@@ -34,6 +35,8 @@ public class LiveActivity extends AppCompatActivity {
     private AvcDecoder avcDec;
     private volatile boolean connected = false;
     private volatile boolean videoStarted = false;
+    private volatile int framesReceived = 0;
+    private volatile int mjpgFrames = 0;
     private final Object decHandle = new Object();
 
     private final Handler ui = new Handler(Looper.getMainLooper());
@@ -98,41 +101,106 @@ public class LiveActivity extends AppCompatActivity {
         videoStarted = true;
         status("Caméra connectée — démarrage du flux vidéo…");
 
-        videoListener = (devId, sit, buf, len, frameType, param) -> {
-            if (!uid.equalsIgnoreCase(devId) || buf == null || len <= 0) return;
-            synchronized (decHandle) {
-                if (avcDec == null) {
-                    int session = sessionOf();
-                    Log.i(TAG, "Première trame H264: sit=" + sit + " session=" + session
-                            + " frameType=" + frameType + " len=" + len);
-                    avcDec = new AvcDecoder(uid, session, 0, 0);
-                    avcDec.setCallback(new AvcDecoder.ICallBack() {
-                        @Override public void onDecFrame(String d, int w, int h, byte[] yuv, int a, int b) { }
-                        @Override public void onDecFrame(String d, int a, int b, byte[] yuv, int c, int d2, int w, int h) {
-                            if (myRender != null && w > 0 && h > 0) {
-                                myRender.writeSample(yuv, w, h);
-                                runOnUiThread(() -> status(""));
+        videoListener = new ZakiaApp.SdkVideoListener() {
+            @Override public void onH264(String devId, int sit, byte[] buf, int len, int frameType, int param) {
+                if (!uid.equalsIgnoreCase(devId) || buf == null || len <= 0) return;
+                framesReceived++;
+                synchronized (decHandle) {
+                    if (avcDec == null) {
+                        int session = sessionOf();
+                        Log.i(TAG, "Première trame H264: sit=" + sit + " session=" + session
+                                + " frameType=" + frameType + " len=" + len);
+                        avcDec = new AvcDecoder(uid, session, 0, 0);
+                        avcDec.setCallback(new AvcDecoder.ICallBack() {
+                            @Override public void onDecFrame(String d, int w, int h, byte[] yuv, int a, int b) { }
+                            @Override public void onDecFrame(String d, int a, int b, byte[] yuv, int c, int d2, int w, int h) {
+                                if (myRender != null && w > 0 && h > 0) {
+                                    myRender.writeSample(yuv, w, h);
+                                    runOnUiThread(() -> status(""));
+                                }
                             }
-                        }
-                    });
-                    avcDec.StartDecThread();
-                    avcDec.startYuvPrcTh();
+                        });
+                        avcDec.StartDecThread();
+                        avcDec.startYuvPrcTh();
+                    }
+                    avcDec.putData(buf, frameType, len, param);
                 }
-                avcDec.putData(buf, frameType, len, param);
+            }
+
+            @Override public void onMjpg(String devId, byte[] jpg, int len) {
+                if (!uid.equalsIgnoreCase(devId) || jpg == null || len <= 0) return;
+                framesReceived++;
+                // diagnostic : sauvegarder la 5e trame pour vérifier son contenu
+                if (mjpgFrames == 4) {
+                    try {
+                        java.io.File f = new java.io.File(
+                                getExternalFilesDir(""), "frame_debug.jpg");
+                        java.io.FileOutputStream os = new java.io.FileOutputStream(f);
+                        os.write(jpg, 0, len);
+                        os.close();
+                        Log.i(TAG, "Trame de diagnostic sauvegardée : " + f.getAbsolutePath());
+                    } catch (Throwable t) {
+                        Log.e(TAG, "Sauvegarde trame impossible", t);
+                    }
+                }
+                android.graphics.Bitmap bmp = android.graphics.BitmapFactory.decodeByteArray(jpg, 0, len);
+                if (bmp == null) return;
+                if (mjpgFrames == 0) {
+                    Log.i(TAG, "Première image MJPEG " + bmp.getWidth() + "x" + bmp.getHeight());
+                    runOnUiThread(() -> {
+                        status("");
+                        findViewById(R.id.gl_video).setVisibility(android.view.View.GONE);
+                        findViewById(R.id.iv_mjpg).setVisibility(android.view.View.VISIBLE);
+                    });
+                }
+                mjpgFrames++;
+                runOnUiThread(() -> ((android.widget.ImageView) findViewById(R.id.iv_mjpg)).setImageBitmap(bmp));
             }
         };
         ZakiaApp.addVideoListener(videoListener);
 
+        // Chaîne de démarrage comme YSxLite : 255 (auto) puis, si la caméra
+        // n'envoie rien, 238 (code « démarrer vidéo » des familles PYF/PTZD),
+        // puis 1 (flux principal).
         new Thread(() -> {
+            // SÉQUENCE D'INITIALISATION D'YSxLite (LiveSingleAty.onResume → paramGet) :
+            // la caméra exige ces requêtes avant d'accepter de démarrer le flux.
             try {
-                IntegerBean stream = new IntegerBean();
-                stream.setValue(255); // choix auto du flux, comme YSxLite
-                int ret = IlnkApiMgr.SynCmdSend(uid, sessionOf(), 1, 0, stream);
-                Log.i(TAG, "Commande démarrage vidéo ret=" + ret + " sit=" + sessionOf());
-                runOnUiThread(() -> status("Connectée — attente de la première image…"));
+                int sit = sessionOf();
+                IlnkApiMgr.AsynCmdSend(uid, sit, 0, 17, null);   // statut appareil
+                Thread.sleep(300);
+                IlnkApiMgr.AsynCmdSend(uid, sit, 1, 5, null);    // paramètres vidéo
+                Thread.sleep(300);
+                IlnkApiMgr.AsynCmdSend(uid, sit, 1, 7, null);    // paramètres audio
+                Thread.sleep(300);
+                IlnkApiMgr.AsynCmdSend(uid, sit, 0, 1, null);    // paramètres exploitant
+                Thread.sleep(300);
+                IlnkApiMgr.AsynCmdSend(uid, sit, 1, 6, new AV_ParamSetBean(6, 230)); // sortie audio
+                Thread.sleep(500);
             } catch (Throwable t) {
-                Log.e(TAG, "Démarrage du flux impossible", t);
-                runOnUiThread(() -> status("Connectée, mais démarrage vidéo impossible."));
+                Log.e(TAG, "Initialisation session impossible", t);
+            }
+            int[] attempts = {255, 238, 1};
+            for (int value : attempts) {
+                if (framesReceived > 0 || isFinishing() || isDestroyed()) break;
+                try {
+                    IntegerBean stream = new IntegerBean();
+                    stream.setValue(value);
+                    int ret = IlnkApiMgr.SynCmdSend(uid, sessionOf(), 1, 0, stream);
+                    Log.i(TAG, "Commande vidéo=" + value + " ret=" + ret + " sit=" + sessionOf());
+                    final int v = value;
+                    runOnUiThread(() -> status("Flux " + v + " demandé — attente de la première image…"));
+                } catch (Throwable t) {
+                    Log.e(TAG, "Commande vidéo impossible", t);
+                }
+                // attendre 6 s la réponse de la caméra avant la variante suivante
+                for (int i = 0; i < 12 && framesReceived == 0; i++) {
+                    try { Thread.sleep(500); } catch (InterruptedException e) { return; }
+                }
+            }
+            if (framesReceived == 0) {
+                runOnUiThread(() -> status("Connectée, mais la caméra n'envoie pas de flux vidéo."));
+                Log.w(TAG, "Aucune trame vidéo reçue après toutes les variantes");
             }
         }, "zakia-video-start").start();
     }

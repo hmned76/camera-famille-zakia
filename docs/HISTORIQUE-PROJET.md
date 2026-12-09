@@ -138,7 +138,25 @@ Décodage complet de YSxLite (APK extraite du téléphone, décompilée avec jad
 4. YSxLite utilise `DevQuery(uid)` pour interroger le serveur P2P sans ouvrir de
    session (polling 5 s via `startFrdlistStatusChkTh`), et lit `gDevStatusGet`.
 
-### LE DÉBLOQUEMENT FINAL (18h37 — les 2 caméras status=10 ✅)
+### LE LIVE VIDÉO FONCTIONNE (19h21 — image réelle confirmée sur l'écran !)
+
+Chaîne complète validée sur le téléphone :
+session P2P (statut 10, Wi-Fi ET 4G) → séquence d'initialisation YSxLite
+(statut/vidéo/audio/opérateur) → commande flux (AV_CMD 0) → **les caméras PTZD
+envoient du MJPEG** (type 2, ~640x480, ~3 img/s, ~19 Ko) → décodage JPEG →
+affichage plein écran.
+
+Découvertes décisives :
+- la caméra répond seulement APRÈS la séquence d'initialisation (0,17)/(1,5)/
+  (1,7)/(0,1)/(1,6) — sans elle, aucun flux.
+- le flux arrive en **MJPEG** (CbDataType 2), pas en H264 : affichage par
+  ImageView après BitmapFactory (le décodeur AvcDecoder reste branché pour un
+  futur H264/H265).
+- vérifié par analyse des trames : « cuisine » = image noire (pièce éteinte,
+  la nuit) — « salle TV » = image réelle éclairée (luminosité 0-255, 53 % clair),
+  confirmée affichée sur l'écran par capture.
+
+### LE DÉBLOQUEMENT DES LED (18h37 — les 2 caméras status=10 ✅)
 
 Les logs ont révélé les 2 vraies causes :
 
