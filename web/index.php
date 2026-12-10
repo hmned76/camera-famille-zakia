@@ -265,6 +265,12 @@ if ($authed) {
   </div>
 
   <div class="card">
+    <b>📲 Application Android (nouvelle version 2.0)</b>
+    <p class="muted" style="margin:8px 0">Nécessaire pour le direct sur ce site. Code de l'app : <b>zakia2026</b></p>
+    <a class="tag" href="apk/camera-zakia-v2.apk">⬇ Télécharger l'APK v2.0</a>
+  </div>
+
+  <div class="card">
     <h2 style="margin-top:0">Caméras sur le routeur</h2>
     <?php if (!$cameras): ?>
       <p class="muted">Aucune caméra ONVIF détectée pour l'instant. (Les caméras P2P n'apparaissent ici que si elles exposent ONVIF.)</p>

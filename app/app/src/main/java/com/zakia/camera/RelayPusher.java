@@ -24,7 +24,10 @@ import okhttp3.Response;
 public final class RelayPusher {
 
     // URL publique du portail (fonctionne partout)
-    private static final String BASE = "https://famille-zakia.tailcd768a.ts.net/relay.php";
+    private static final String BASE_PUBLIC = "https://famille-zakia.tailcd768a.ts.net/relay.php";
+    // Secours : le serveur sur le réseau de la maison (si le DNS public bloque)
+    private static final String BASE_LAN = "http://192.168.100.199:8088/relay.php";
+    private static volatile String activeBase = BASE_PUBLIC;
     // Clé partagée avec web/config.local.php ($RELAY_KEY) — injectée au build
     private static final String KEY = "12cc9cfff7e3b8fe4ef849af07e6e477";
 
@@ -65,16 +68,24 @@ public final class RelayPusher {
         pollerStarted = true;
         Thread t = new Thread(() -> {
             while (true) {
-                try {
-                    Request r = new Request.Builder()
-                            .url(BASE + "?action=need&key=" + KEY)
-                            .build();
-                    try (Response resp = CLIENT.newCall(r).execute()) {
-                        String body = resp.body() != null ? resp.body().string() : "";
-                        wanted = "1".equals(body.trim());
-                    }
-                } catch (Throwable e) {
+                boolean ok = false;
+                for (String base : new String[]{BASE_PUBLIC, BASE_LAN}) {
+                    try {
+                        Request r = new Request.Builder()
+                                .url(base + "?action=need&key=" + KEY)
+                                .build();
+                        try (Response resp = CLIENT.newCall(r).execute()) {
+                            String body = resp.body() != null ? resp.body().string() : "";
+                            activeBase = base;
+                            wanted = "1".equals(body.trim());
+                            ok = true;
+                            break;
+                        }
+                    } catch (Throwable ignored) { /* essayer l'adresse suivante */ }
+                }
+                if (!ok) {
                     wanted = false;
+                    activeBase = BASE_PUBLIC; // on retentera l'URL publique en premier
                 }
                 try { Thread.sleep(5000); } catch (InterruptedException e) { return; }
             }
@@ -98,7 +109,7 @@ public final class RelayPusher {
         BUSY.put(folder, true);
 
         final byte[] copy = Arrays.copyOf(jpg, len);
-        String url = BASE + "?action=push&key=" + KEY + "&cam=" + android.net.Uri.encode(folder);
+        String url = activeBase + "?action=push&key=" + KEY + "&cam=" + android.net.Uri.encode(folder);
         Request req = new Request.Builder()
                 .url(url)
                 .post(RequestBody.create(copy, JPEG))
