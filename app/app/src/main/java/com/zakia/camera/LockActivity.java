@@ -9,8 +9,7 @@ import androidx.appcompat.app.AppCompatActivity;
 
 /**
  * Verrou de l'application : le code famille (défini par le propriétaire)
- * est exigé au premier lancement. Une fois validé, il n'est plus redemandé
- * sur ce téléphone (le code protège surtout l'installation de l'APK).
+ * est exigé à chaque ouverture de l'app (et après 2 min en arrière-plan).
  */
 public class LockActivity extends AppCompatActivity {
 
@@ -30,6 +29,7 @@ public class LockActivity extends AppCompatActivity {
             if (code.equals(CODE_FAMILLE)) {
                 SharedPreferences p = getSharedPreferences("zakia_cameras", MODE_PRIVATE);
                 p.edit().putBoolean("app_lock_passed", true).apply();
+                AppLock.markUnlocked();
                 startActivity(new android.content.Intent(this, MainActivity.class));
                 finish();
             } else {

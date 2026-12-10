@@ -73,6 +73,16 @@ public class LiveActivity extends AppCompatActivity {
     private ZakiaApp.SdkEventListener sessionListener;
     private Thread videoKeeper;
 
+    /** Commandes envoyées depuis le site (lampe, pavé, message vocal). */
+    private final SiteCommands.Handler siteCmdHandler = new SiteCommands.Handler() {
+        @Override public void onCommand(String cam, String cmd) {
+            CameraOps.exec(uid, sessionOf(), cmd);
+        }
+        @Override public void onTalk(String cam, byte[] wav) {
+            TalkPlayer.play(getApplicationContext(), uid, sessionOf(), wav);
+        }
+    };
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -487,6 +497,7 @@ public class LiveActivity extends AppCompatActivity {
                 if (sit >= 0) streamSit = sit; // LE sit de la session vidéo réelle
                 framesReceived++;
                 RelayPusher.push(name, jpg, len); // relais live pour le site
+                SiteCommands.register(name, siteCmdHandler); // commandes du site
                 android.graphics.Bitmap bmp = android.graphics.BitmapFactory.decodeByteArray(jpg, 0, len);
                 if (bmp == null) return; // trame incomplète : ignorer
                 if (mjpgFrames == 0) {
@@ -619,6 +630,8 @@ public class LiveActivity extends AppCompatActivity {
 
     @Override
     protected void onDestroy() {
+        SiteCommands.unregister(name, siteCmdHandler);
+        TalkPlayer.stop();
         super.onDestroy();
         MotionRecorderService.suspendedUid = null; // le service reprend sa surveillance
         if (videoListener != null) ZakiaApp.removeVideoListener(videoListener);

@@ -53,6 +53,7 @@ public class MotionRecorderService extends Service {
         volatile int lastCheck = 0;
         volatile boolean initialized = false;
         volatile long lastLivePush = 0;
+        volatile SiteCommands.Handler siteHandler;
         Watch(String uid, String name) { this.uid = uid; this.name = name; }
     }
 
@@ -96,6 +97,24 @@ public class MotionRecorderService extends Service {
             watches.putIfAbsent(c.uid.toUpperCase(), new Watch(c.uid, c.name));
         }
         Log.i(TAG, "Surveillance de " + watches.size() + " caméra(s)");
+
+        // Commandes du site (lampe, position, message vocal) : un gestionnaire
+        // par caméra, avec la session vidéo courante.
+        for (final Watch w : watches.values()) {
+            w.siteHandler = new SiteCommands.Handler() {
+                @Override public void onCommand(String cam, String cmd) {
+                    int sit = w.streamSit >= 0 ? w.streamSit : StatusBridge.sessionFor(w.uid);
+                    if (sit < 0) sit = 0;
+                    CameraOps.exec(w.uid, sit, cmd);
+                }
+                @Override public void onTalk(String cam, byte[] wav) {
+                    int sit = w.streamSit >= 0 ? w.streamSit : StatusBridge.sessionFor(w.uid);
+                    if (sit < 0) sit = 0;
+                    TalkPlayer.play(getApplicationContext(), w.uid, sit, wav);
+                }
+            };
+            SiteCommands.register(w.name, w.siteHandler);
+        }
 
         // démarrer le flux de chaque caméra (session partagée du gestionnaire)
         for (Watch w : watches.values()) {
@@ -168,6 +187,9 @@ public class MotionRecorderService extends Service {
     private void handleFrame(Watch w, byte[] jpg, int len) {
         // relais live pour le site : envoyer les images en continu (~3/s)
         RelayPusher.push(w.name, jpg, len);
+        // (ré)enregistre le gestionnaire de commandes du site : le Live peut
+        // l'avoir remplacé puis libéré en se fermant.
+        if (w.siteHandler != null) SiteCommands.register(w.name, w.siteHandler);
 
         // détection à ~3 fps max (le flux va jusqu'à 10 fps — inutile de tout analyser)
         w.frames++;

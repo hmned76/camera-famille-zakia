@@ -1,6 +1,15 @@
 package com.zakia.camera;
 
+import android.util.Log;
+
+import org.json.JSONArray;
+
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 
@@ -18,10 +27,15 @@ import okhttp3.Response;
  * pour que le site affiche un vrai direct (~3 images/s) au lieu d'une photo
  * toutes les 30 s.
  *
+ * Il récupère aussi les commandes du site (lampe, position, message vocal)
+ * et les transmet à {@link SiteCommands}.
+ *
  * Fonctionne à la maison (Wi-Fi) comme en 4G : l'app pousse vers l'URL
  * publique du portail.
  */
 public final class RelayPusher {
+
+    private static final String TAG = "RelayPusher";
 
     // URL publique du portail (fonctionne partout)
     private static final String BASE_PUBLIC = "https://famille-zakia.tailcd768a.ts.net/relay.php";
@@ -37,6 +51,11 @@ public final class RelayPusher {
     private static final ConcurrentHashMap<String, Long> LAST = new ConcurrentHashMap<>();
     private static final ConcurrentHashMap<String, Boolean> BUSY = new ConcurrentHashMap<>();
 
+    /** Caméras connues (remplies dès qu'une image est poussée). */
+    private static final Set<String> KNOWN = ConcurrentHashMap.newKeySet();
+    /** Messages vocaux pas encore remis à un gestionnaire de caméra. */
+    private static final Map<String, byte[]> PENDING_TALK = new ConcurrentHashMap<>();
+
     /** true si un viewer regarde le site (le serveur nous le dit). */
     private static volatile boolean wanted = false;
     private static volatile boolean pollerStarted = false;
@@ -45,31 +64,39 @@ public final class RelayPusher {
 
     static {
         Dispatcher d = new Dispatcher();
-        d.setMaxRequests(4);
-        d.setMaxRequestsPerHost(4);
+        d.setMaxRequests(8);
+        d.setMaxRequestsPerHost(8);
         CLIENT = new OkHttpClient.Builder()
                 .dispatcher(d)
                 .connectTimeout(5, TimeUnit.SECONDS)
-                .writeTimeout(6, TimeUnit.SECONDS)
-                .readTimeout(5, TimeUnit.SECONDS)
+                .writeTimeout(8, TimeUnit.SECONDS)
+                .readTimeout(8, TimeUnit.SECONDS)
                 .retryOnConnectionFailure(false)
                 .build();
     }
 
     private RelayPusher() { }
 
+    private static List<String> bases() {
+        LinkedHashSet<String> s = new LinkedHashSet<>();
+        s.add(activeBase);
+        s.add(BASE_PUBLIC);
+        s.add(BASE_LAN);
+        return new ArrayList<>(s);
+    }
+
     /**
-     * Démarre la surveillance : toutes les 5 s, demande au serveur si quelqu'un
-     * regarde le direct. Si oui, les images sont envoyées ; sinon on ne consomme
-     * ni batterie ni données pour rien.
+     * Démarre la surveillance : demande au serveur si quelqu'un regarde le
+     * direct (économie batterie) et récupère les commandes du site.
      */
     public static synchronized void start() {
         if (pollerStarted) return;
         pollerStarted = true;
-        Thread t = new Thread(() -> {
+
+        Thread need = new Thread(() -> {
             while (true) {
                 boolean ok = false;
-                for (String base : new String[]{BASE_PUBLIC, BASE_LAN}) {
+                for (String base : bases()) {
                     try {
                         Request r = new Request.Builder()
                                 .url(base + "?action=need&key=" + KEY)
@@ -90,15 +117,28 @@ public final class RelayPusher {
                 try { Thread.sleep(5000); } catch (InterruptedException e) { return; }
             }
         }, "relay-need-poller");
-        t.setDaemon(true);
-        t.start();
+        need.setDaemon(true);
+        need.start();
+
+        Thread cmds = new Thread(() -> {
+            while (true) {
+                try {
+                    pollCommands();
+                    retryPendingTalk();
+                } catch (Throwable ignored) { }
+                try { Thread.sleep(1500); } catch (InterruptedException e) { return; }
+            }
+        }, "relay-command-poller");
+        cmds.setDaemon(true);
+        cmds.start();
     }
 
     /** Envoie une image du flux (jpg[0..len]) vers le site. */
     public static void push(String cameraName, byte[] jpg, int len) {
-        if (!wanted) return;                 // personne ne regarde → on n'envoie rien
         if (jpg == null || len <= 0) return;
         final String folder = PlaybackActivity.safeFolderName(cameraName);
+        KNOWN.add(folder);
+        if (!wanted) return;                 // personne ne regarde → on n'envoie rien
         long now = System.currentTimeMillis();
 
         Long prev = LAST.get(folder);
@@ -124,5 +164,60 @@ public final class RelayPusher {
                 BUSY.put(folder, false);
             }
         });
+    }
+
+    /* --------------------------- Commandes site --------------------------- */
+
+    private static void pollCommands() {
+        for (String cam : new ArrayList<>(KNOWN)) {
+            String body = null;
+            for (String base : bases()) {
+                try (Response resp = CLIENT.newCall(new Request.Builder()
+                        .url(base + "?action=commands&key=" + KEY + "&cam=" + android.net.Uri.encode(cam))
+                        .build()).execute()) {
+                    activeBase = base;
+                    if (resp.body() != null) body = resp.body().string();
+                    break;
+                } catch (Throwable ignored) { }
+            }
+            if (body == null) continue;
+            try {
+                JSONArray arr = new JSONArray(body);
+                for (int i = 0; i < arr.length(); i++) {
+                    String c = arr.optString(i, "");
+                    if (c.isEmpty()) continue;
+                    if ("talk".equals(c)) {
+                        downloadTalk(cam);
+                    } else if (!SiteCommands.dispatch(cam, c)) {
+                        Log.w(TAG, "Aucune caméra « " + cam + " » pour la commande " + c);
+                    }
+                }
+            } catch (Throwable ignored) { }
+        }
+    }
+
+    private static void downloadTalk(String cam) {
+        for (String base : bases()) {
+            try (Response resp = CLIENT.newCall(new Request.Builder()
+                    .url(base + "?action=talkaudio&key=" + KEY + "&cam=" + android.net.Uri.encode(cam))
+                    .build()).execute()) {
+                activeBase = base;
+                if (resp.body() != null) {
+                    byte[] wav = resp.body().bytes();
+                    if (wav.length > 200 && !SiteCommands.talk(cam, wav)) {
+                        PENDING_TALK.put(cam, wav); // caméra pas encore prête : on réessaiera
+                    }
+                }
+                return;
+            } catch (Throwable ignored) { }
+        }
+    }
+
+    private static void retryPendingTalk() {
+        for (Map.Entry<String, byte[]> e : new ArrayList<>(PENDING_TALK.entrySet())) {
+            if (SiteCommands.talk(e.getKey(), e.getValue())) {
+                PENDING_TALK.remove(e.getKey());
+            }
+        }
     }
 }

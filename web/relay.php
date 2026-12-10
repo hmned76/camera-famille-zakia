@@ -39,6 +39,35 @@ function live_age(string $dir, string $cam): float {
 function live_touch(string $dir, string $cam): void {
     @file_put_contents(live_watch($dir, $cam), sprintf('%.6f', microtime(true)));
 }
+function live_cmds(string $dir, string $cam): string {
+    return $dir . '/' . live_safe($cam) . '.cmds';
+}
+function live_wav(string $dir, string $cam): string {
+    return $dir . '/' . live_safe($cam) . '.wav';
+}
+function live_talkseq(string $dir, string $cam): string {
+    return $dir . '/' . live_safe($cam) . '.talkseq';
+}
+/** Ajoute une commande à la file de la caméra (max 100 en attente). */
+function live_enqueue(string $dir, string $cam, string $cmd): void {
+    $f = live_cmds($dir, $cam);
+    $h = @fopen($f, 'c+');
+    if (!$h) return;
+    flock($h, LOCK_EX);
+    $data = stream_get_contents($h);
+    $lines = $data === false || trim($data) === '' ? [] : explode("\n", trim($data));
+    if (count($lines) < 100) $lines[] = $cmd;
+    ftruncate($h, 0);
+    rewind($h);
+    fwrite($h, implode("\n", $lines));
+    fflush($h);
+    flock($h, LOCK_UN);
+    fclose($h);
+}
+function live_key_ok(string $expected): bool {
+    $key = (string)($_GET['key'] ?? '');
+    return $expected !== '' && hash_equals($expected, $key);
+}
 function live_svg(string $text): void {
     header('Content-Type: image/svg+xml');
     header('Cache-Control: no-store');
@@ -104,6 +133,84 @@ if ($action === 'need') {
     }
     header('Content-Type: text/plain');
     echo $want; exit;
+}
+
+/* -------------------- COMMANDES : site → téléphone --------------------- */
+/* Le téléphone récupère les commandes en attente pour chaque caméra. */
+if ($action === 'commands') {
+    if (!live_key_ok($RELAY_KEY)) { http_response_code(403); echo '[]'; exit; }
+    if ($cam === '') { header('Content-Type: application/json'); echo '[]'; exit; }
+    $out = [];
+    $f = live_cmds($DIR, $cam);
+    $h = @fopen($f, 'c+');
+    if ($h) {
+        flock($h, LOCK_EX);
+        $data = stream_get_contents($h);
+        if ($data !== false && trim($data) !== '') {
+            ftruncate($h, 0);
+            rewind($h);
+            foreach (explode("\n", trim($data)) as $c) {
+                $c = trim($c);
+                if ($c !== '') $out[] = $c;
+            }
+        }
+        flock($h, LOCK_UN);
+        fclose($h);
+    }
+    header('Content-Type: application/json');
+    echo json_encode($out); exit;
+}
+
+/* Le site envoie une commande (lampe, position, micro…). */
+if ($action === 'cmd') {
+    if (!relay_authed()) { http_response_code(403); exit; }
+    if ($cam === '') { http_response_code(400); exit; }
+    $c = trim((string)($_GET['cmd'] ?? ''));
+    if (!preg_match('/^(ptz:\d{1,3}:\d{1,3}:\d{1,3}|lamp:[01]|ir:[01]|mic:[01]|speaker:[01]|center|talk)$/', $c)) {
+        http_response_code(400); echo 'bad'; exit;
+    }
+    live_touch($DIR, $cam);                  // garde le téléphone éveillé
+    live_enqueue($DIR, $cam, $c);
+    header('Content-Type: text/plain');
+    echo 'ok'; exit;
+}
+
+/* Message vocal du site : le téléphone le joue vers le haut-parleur caméra. */
+if ($action === 'talk') {
+    if (!relay_authed()) { http_response_code(403); exit; }
+    if ($cam === '') { http_response_code(400); exit; }
+    $body = file_get_contents('php://input');
+    $len = $body === false ? 0 : strlen($body);
+    if ($len < 200 || $len > 2000000 || substr((string)$body, 0, 4) !== 'RIFF') {
+        http_response_code(400); echo 'audio'; exit;
+    }
+    $f = live_wav($DIR, $cam);
+    $tmp = $f . '.' . getmypid() . '.tmp';
+    if (@file_put_contents($tmp, $body) !== $len) {
+        @unlink($tmp);
+        http_response_code(500); echo 'write'; exit;
+    }
+    @rename($tmp, $f);
+    @file_put_contents(live_talkseq($DIR, $cam), sprintf('%.6f', microtime(true)));
+    live_touch($DIR, $cam);
+    live_enqueue($DIR, $cam, 'talk');
+    header('Content-Type: text/plain');
+    echo 'ok'; exit;
+}
+
+/* Téléchargement du message vocal par le téléphone. */
+if ($action === 'talkaudio') {
+    if (!live_key_ok($RELAY_KEY)) { http_response_code(403); exit; }
+    if ($cam === '') { http_response_code(400); exit; }
+    $f = live_wav($DIR, $cam);
+    if (!is_file($f) || filesize($f) < 200) { http_response_code(404); exit; }
+    $ts = @file_get_contents(live_talkseq($DIR, $cam));
+    if ($ts === false || (microtime(true) - (float)$ts) > 120) { http_response_code(404); exit; }
+    header('Content-Type: audio/wav');
+    header('Cache-Control: no-store');
+    header('Content-Length: ' . filesize($f));
+    readfile($f);
+    exit;
 }
 
 /* ------------------------------- STILL --------------------------------- */

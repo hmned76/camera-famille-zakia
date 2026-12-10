@@ -1,10 +1,13 @@
 package com.zakia.camera;
 
+import android.app.Activity;
 import android.app.Application;
 import android.content.Context;
+import android.content.Intent;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
+import android.os.Bundle;
 import android.util.Log;
 import com.ilnk.IlnkApiMgr;
 import com.ilnk.IlnkP2pNodesMgr;
@@ -62,6 +65,23 @@ public class ZakiaApp extends Application {
     public void onCreate() {
         super.onCreate();
         instance = this;
+        registerActivityLifecycleCallbacks(new ActivityLifecycleCallbacks() {
+            @Override public void onActivityCreated(Activity a, Bundle b) { }
+            @Override public void onActivityStarted(Activity a) { AppLock.onActivityStarted(); }
+            @Override public void onActivityResumed(Activity a) {
+                // Code famille exigé à chaque ouverture (et après 2 min en arrière-plan).
+                if (AppLock.needsCode() && !(a instanceof LockActivity) && !(a instanceof SplashActivity)) {
+                    Intent i = new Intent(a, LockActivity.class);
+                    i.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP);
+                    a.startActivity(i);
+                    a.finish();
+                }
+            }
+            @Override public void onActivityPaused(Activity a) { }
+            @Override public void onActivityStopped(Activity a) { AppLock.onActivityStopped(); }
+            @Override public void onActivitySaveInstanceState(Activity a, Bundle b) { }
+            @Override public void onActivityDestroyed(Activity a) { }
+        });
         RelayPusher.start(); // relais live : n'envoie que si un viewer regarde le site
         registerNetworkCallback();
         new Thread(this::initSdk, "zakia-sdk-init").start();
