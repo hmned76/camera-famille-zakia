@@ -104,11 +104,13 @@ function scheduleReload() {
     img.src = base + '&t=' + Date.now();
   }, Math.min(1000 * tries, 5000));
 }
-// le flux MJPEG n'appelle pas onerror quand il se coupe : on surveille
+// Le flux MJPEG ne déclenche pas onerror quand il se coupe.
+// On ne recharge QUE si aucune image n'est jamais arrivée (naturalWidth = 0).
+// (Avant, « !img.complete » relançait le flux toutes les 8 s pour rien.)
 setInterval(() => {
   const img = document.getElementById('live');
   if (!img) return;
-  if (!img.complete || img.naturalWidth === 0) scheduleReload();
+  if (img.naturalWidth === 0) scheduleReload();
 }, 8000);
 </script>
 </body>

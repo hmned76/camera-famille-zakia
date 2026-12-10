@@ -55,6 +55,7 @@ public class LiveActivity extends AppCompatActivity {
     private volatile boolean speakerOn = false;
     private volatile boolean micOn = false;
     private volatile boolean lampOn = false;
+    private volatile boolean irOn = false;
     /** Vrai numéro de session de CETTE caméra, capturé sur l'événement status=10. */
     private volatile int liveSit = -1;
     /** LE sit de la session qui livre réellement les trames vidéo — la source
@@ -143,13 +144,20 @@ public class LiveActivity extends AppCompatActivity {
             toast("Rotation : " + rotateValue + "°");
         });
 
-        // ---- Lampe de la caméra (éclairage IR/blanc) : commande CUSTOM 20591 ----
+        // ---- Lampe : éclairage blanc (projecteur) via la commande OFFICIELLE
+        //      du SDK « PEER_LIGHTFILL_ONOFF ». Appui long = vision nuit (IR). ----
         Button lampBtn = (Button) findViewById(R.id.btn_lamp);
         lampBtn.setOnClickListener(v -> {
             lampOn = !lampOn;
             cmdLamp(lampOn);
             lampBtn.setPressed(lampOn);
             toast(lampOn ? "💡 Lampe allumée" : "💡 Lampe éteinte");
+        });
+        lampBtn.setOnLongClickListener(v -> {
+            irOn = !irOn;
+            cmdIrCut(irOn);
+            toast(irOn ? "🌙 Vision nuit (IR) activée" : "☀️ Vision nuit (IR) désactivée");
+            return true;
         });
 
         // ---- Centre/réinitialisation PTZ : débloque le contrôleur de la caméra
@@ -253,29 +261,41 @@ public class LiveActivity extends AppCompatActivity {
         a[off + 2] = (byte) (v >> 8); a[off + 3] = (byte) v;
     }
 
-    /** Lampe de la caméra — COMMANDE CUSTOM 20591 (cmdDevIndicatorSet d'YSxLite).
-     *  En-tête de 12 OCTETS {01 0A, cmd, len+4, FF FF, 00 00 00 00} + valeur
-     *  en PETIT-boutiste (PackInteger fait byteReverse) = 16 octets au total. */
+    /** Lampe de la caméra — commande OFFICIELLE du SDK :
+     *  AV_CMD / PEER_LIGHTFILL_ONOFF (18) avec un IntegerBean 1 = ON, 0 = OFF.
+     *  L'ancienne commande « custom 20591 » n'existe pas dans le protocole :
+     *  c'est pour ça que la lampe ne réagissait pas. */
     private void cmdLamp(boolean on) {
         if (!connected) return;
         new Thread(() -> {
             try {
-                byte[] pkt = new byte[16];
-                pkt[0] = 0x01; pkt[1] = 0x0A;
-                pkt[2] = (byte) (20591 >> 8); pkt[3] = (byte) 20591;
-                pkt[4] = 0x00; pkt[5] = 0x08;   // longueur charge 4+4
-                pkt[6] = (byte) 0xFF; pkt[7] = (byte) 0xFF;
-                pkt[8] = 0; pkt[9] = 0; pkt[10] = 0; pkt[11] = 0; // fin d'en-tête (12 octets !)
-                int v = on ? 1 : 0;
-                // PackInteger = byteReverse(intToByteArray1) → PETIT-boutiste
-                pkt[12] = (byte) v; pkt[13] = (byte) (v >> 8);
-                pkt[14] = (byte) (v >> 16); pkt[15] = (byte) (v >> 24);
-                IlnkApiMgr.CustCmdSend(uid, sessionOf(), pkt);
-                Log.d(TAG, "Lampe " + (on ? "ON" : "OFF") + " envoyée (16 octets)");
+                IntegerBean b = new IntegerBean();
+                b.setValue(on ? 1 : 0);
+                IlnkApiMgr.AsynCmdSend(uid, sessionOf(),
+                        IlnkApiMgr.CmdType.AV_CMD,
+                        IlnkApiMgr.AvCtrl.PEER_LIGHTFILL_ONOFF, b);
+                Log.d(TAG, "Lampe (lightfill) " + (on ? "ON" : "OFF"));
             } catch (Throwable t) {
                 Log.e(TAG, "Lampe impossible", t);
             }
         }, "zakia-lamp").start();
+    }
+
+    /** Vision nuit : filtre IR (AV_CMD / PEER_IRCUT_ONOFF). */
+    private void cmdIrCut(boolean on) {
+        if (!connected) return;
+        new Thread(() -> {
+            try {
+                IntegerBean b = new IntegerBean();
+                b.setValue(on ? 1 : 0);
+                IlnkApiMgr.AsynCmdSend(uid, sessionOf(),
+                        IlnkApiMgr.CmdType.AV_CMD,
+                        IlnkApiMgr.AvCtrl.PEER_IRCUT_ONOFF, b);
+                Log.d(TAG, "IRCUT " + (on ? "ON" : "OFF"));
+            } catch (Throwable t) {
+                Log.e(TAG, "IRCUT impossible", t);
+            }
+        }, "zakia-ircut").start();
     }
 
     /** Haut-parleur / micro : le SDK natif gère l'audio une fois la commande envoyée. */
