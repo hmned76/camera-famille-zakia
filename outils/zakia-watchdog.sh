@@ -21,10 +21,15 @@ if [ "$state" != "Running" ]; then
     $TS --socket="$SOCK" up --timeout=45s >/dev/null 2>&1 || true
 fi
 
-# 3) Le proxy HTTPS (serve) est-il toujours en place ?
-if ! $TS --socket="$SOCK" serve status 2>/dev/null | grep -q '8088'; then
-    log "proxy HTTPS perdu -> reapplication"
-    $TS --socket="$SOCK" serve --bg http://127.0.0.1:8088 >/dev/null 2>&1 || true
+# 3) L'accès public (Funnel) est-il toujours actif vers le portail ?
+#    (on vérifie "Funnel on" ET le proxy 8088 ; sinon on le réapplique)
+if ! $TS --socket="$SOCK" funnel status 2>/dev/null | grep -q 'Funnel on'; then
+    log "Funnel inactif -> reapplication"
+    $TS --socket="$SOCK" funnel --bg 8088 >/dev/null 2>&1 || true
+fi
+if ! $TS --socket="$SOCK" funnel status 2>/dev/null | grep -q '8088'; then
+    log "proxy Funnel perdu -> reapplication"
+    $TS --socket="$SOCK" funnel --bg 8088 >/dev/null 2>&1 || true
 fi
 
 # 4) Le portail PHP local répond-il ?

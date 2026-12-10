@@ -9,8 +9,8 @@ StartLimitIntervalSec=0
 ExecStart=/usr/sbin/tailscaled --tun=userspace-networking --socket=/home/mned/famille-zakia.sock --statedir=/home/mned/.config/tailscale-famille --port 41642
 Restart=always
 RestartSec=3
-# Auto-réparation : réapplique le proxy HTTPS vers le portail après chaque démarrage
-ExecStartPost=-/bin/sh -c 'sleep 6; /usr/bin/tailscale --socket=/home/mned/famille-zakia.sock serve --bg http://127.0.0.1:8088'
+# Auto-réparation : réapplique l'accès public (Funnel) vers le portail après chaque démarrage
+ExecStartPost=-/bin/sh -c 'sleep 6; /usr/bin/tailscale --socket=/home/mned/famille-zakia.sock funnel --bg 8088'
 
 [Install]
 WantedBy=default.target
