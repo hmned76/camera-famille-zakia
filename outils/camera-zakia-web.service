@@ -4,7 +4,7 @@ After=network-online.target
 
 [Service]
 ExecStart=/usr/bin/php -S 0.0.0.0:8088 -t /home/mned/camera-famille-zakia/web
-Environment=PHP_CLI_SERVER_WORKERS=8
+Environment=PHP_CLI_SERVER_WORKERS=24
 Restart=always
 RestartSec=5
 
