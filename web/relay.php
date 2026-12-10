@@ -48,7 +48,7 @@ function live_wav(string $dir, string $cam): string {
 function live_talkseq(string $dir, string $cam): string {
     return $dir . '/' . live_safe($cam) . '.talkseq';
 }
-/** Ajoute une commande à la file de la caméra (max 100 en attente). */
+/** Ajoute une commande horodatée à la file de la caméra (max 100 en attente). */
 function live_enqueue(string $dir, string $cam, string $cmd): void {
     $f = live_cmds($dir, $cam);
     $h = @fopen($f, 'c+');
@@ -56,13 +56,19 @@ function live_enqueue(string $dir, string $cam, string $cmd): void {
     flock($h, LOCK_EX);
     $data = stream_get_contents($h);
     $lines = $data === false || trim($data) === '' ? [] : explode("\n", trim($data));
-    if (count($lines) < 100) $lines[] = $cmd;
+    if (count($lines) < 100) $lines[] = sprintf('%.6f', microtime(true)) . "\t" . $cmd;
     ftruncate($h, 0);
     rewind($h);
     fwrite($h, implode("\n", $lines));
     fflush($h);
     flock($h, LOCK_UN);
     fclose($h);
+}
+/** Le téléphone a-t-il interrogé les commandes récemment ? */
+function live_phone_online(string $dir, string $cam, float $maxAge = 12.0): bool {
+    $p = @file_get_contents($dir . '/' . live_safe($cam) . '.poll');
+    if ($p === false || $p === '') return false;
+    return (microtime(true) - (float)$p) < $maxAge;
 }
 function live_key_ok(string $expected): bool {
     $key = (string)($_GET['key'] ?? '');
@@ -136,10 +142,13 @@ if ($action === 'need') {
 }
 
 /* -------------------- COMMANDES : site → téléphone --------------------- */
-/* Le téléphone récupère les commandes en attente pour chaque caméra. */
+/* Le téléphone récupère les commandes en attente pour chaque caméra.
+   Les commandes de plus de 20 s sont jetées : sinon un pavé directionnel
+   laissé appuyé ferait tourner la caméra sans fin à la reconnexion. */
 if ($action === 'commands') {
     if (!live_key_ok($RELAY_KEY)) { http_response_code(403); echo '[]'; exit; }
     if ($cam === '') { header('Content-Type: application/json'); echo '[]'; exit; }
+    @file_put_contents($DIR . '/' . live_safe($cam) . '.poll', sprintf('%.6f', microtime(true)));
     $out = [];
     $f = live_cmds($DIR, $cam);
     $h = @fopen($f, 'c+');
@@ -149,9 +158,16 @@ if ($action === 'commands') {
         if ($data !== false && trim($data) !== '') {
             ftruncate($h, 0);
             rewind($h);
-            foreach (explode("\n", trim($data)) as $c) {
-                $c = trim($c);
-                if ($c !== '') $out[] = $c;
+            $now = microtime(true);
+            foreach (explode("\n", trim($data)) as $line) {
+                $line = trim($line);
+                if ($line === '') continue;
+                if (strpos($line, "\t") !== false) {
+                    [$ts, $c] = explode("\t", $line, 2);
+                    if ($now - (float)$ts > 20.0) continue; // trop vieille
+                    $line = trim($c);
+                }
+                if ($line !== '') $out[] = $line; // format nu : l'app v2.2 attend « lamp:1 », pas d'horodatage
             }
         }
         flock($h, LOCK_UN);
@@ -159,6 +175,14 @@ if ($action === 'commands') {
     }
     header('Content-Type: application/json');
     echo json_encode($out); exit;
+}
+
+/* État de la liaison avec le téléphone (app v2.2+ qui interroge les commandes). */
+if ($action === 'phone') {
+    if (!relay_authed()) { http_response_code(403); exit; }
+    header('Content-Type: application/json');
+    echo json_encode(['online' => $cam !== '' && live_phone_online($DIR, $cam)]);
+    exit;
 }
 
 /* Le site envoie une commande (lampe, position, micro…). */

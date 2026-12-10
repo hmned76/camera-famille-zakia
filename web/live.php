@@ -31,8 +31,14 @@ if ($cam === '' || !in_array($cam, $cams, true)) {
 <html lang="fr">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Direct — <?= htmlspecialchars($cam !== '' ? $cam : 'Cameras') ?> — Camera Famille Zakia</title>
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#0b0f17">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Cameras Zakia">
 <style>
   :root { --blue:#3F51B5; --blue2:#3F74F6; }
   * { box-sizing:border-box; }
@@ -73,6 +79,10 @@ if ($cam === '' || !in_array($cam, $cams, true)) {
   .ctrlrow button:hover { border-color:#3F74F6; }
   .ctrlrow button.on { background:#43A047; border-color:#43A047; color:#fff; }
   .ctrlrow button.recording { background:#E53935; border-color:#E53935; color:#fff; }
+  .needs-phone.off { opacity:.4; pointer-events:none; }
+  #phoneState { text-align:center; margin:12px 0 0; font-size:14px; min-height:22px; }
+  #phoneState.online { color:#6ee7a0; }
+  #phoneState.offline { color:#ffb4a2; }
   #cmdStatus { min-height:20px; text-align:center; margin:10px 0 0; }
   @media (max-width:640px) { .ctrls { flex-direction:column; } .ctrlrow { width:100%; } .ctrlrow button { width:100%; } }
   footer { text-align:center; color:#5e6b85; font-size:12px; padding:18px; }
@@ -104,7 +114,7 @@ if ($cam === '' || !in_array($cam, $cams, true)) {
   </div>
 
   <div class="ctrls">
-    <div class="dpad" aria-label="Position de la caméra">
+    <div class="dpad needs-phone" aria-label="Position de la caméra">
       <button class="up" data-dir="1" title="Haut">▲</button>
       <button class="left" data-dir="3" title="Gauche">◀</button>
       <button class="center" id="btnCenter" title="Recentrer">●</button>
@@ -112,12 +122,13 @@ if ($cam === '' || !in_array($cam, $cams, true)) {
       <button class="down" data-dir="0" title="Bas">▼</button>
     </div>
     <div class="ctrlrow">
-      <button id="btnLamp">💡 Lampe (flash)</button>
-      <button id="btnIr">🌙 Vision nuit</button>
-      <button id="btnTalk">🎤 Parler</button>
+      <button id="btnLamp" class="needs-phone">💡 Lampe (flash)</button>
+      <button id="btnIr" class="needs-phone">🌙 Vision nuit</button>
+      <button id="btnTalk" class="needs-phone">🎤 Parler</button>
       <button id="btnRotate">🔄 Rotation 0°</button>
     </div>
   </div>
+  <p class="muted" id="phoneState">Vérification du téléphone…</p>
   <p class="muted" id="cmdStatus"></p>
 
   <p class="muted" style="margin-top:2px" id="hint">
@@ -159,8 +170,39 @@ function cmdStatus(msg) {
   if (el) el.textContent = msg || '';
 }
 
+/* ------------------- État du téléphone (app v2.2+) ------------------- */
+let phoneOnline = null;
+function setPhoneState(online) {
+  phoneOnline = online;
+  const el = document.getElementById('phoneState');
+  if (el) {
+    el.classList.toggle('online', online === true);
+    el.classList.toggle('offline', online === false);
+    el.textContent = online === true
+      ? '✅ Téléphone connecté — les commandes sont actives.'
+      : '⚠️ App non à jour sur le téléphone : installe l’APK v2.2 (lien sur l’accueil). '
+        + 'Les boutons Lampe / Position / Parler sont désactivés tant que l’app n’est pas ouverte.';
+  }
+  document.querySelectorAll('.needs-phone').forEach(b => b.classList.toggle('off', online === false));
+}
+
+function checkPhone() {
+  if (!CAM) return;
+  fetch('relay.php?action=phone&cam=' + encodeURIComponent(CAM) + '&t=' + Date.now(),
+        { cache: 'no-store' })
+    .then(r => r.ok ? r.json() : { online: false })
+    .then(j => setPhoneState(!!j.online))
+    .catch(() => setPhoneState(false));
+}
+checkPhone();
+setInterval(checkPhone, 4000);
+
 function sendCmd(c) {
   if (!CAM) return;
+  if (phoneOnline === false) {
+    cmdStatus('⚠️ Impossible : l’app du téléphone n’est pas à jour (installe l’APK v2.2).');
+    return;
+  }
   const url = 'relay.php?action=cmd&cam=' + encodeURIComponent(CAM)
             + '&cmd=' + encodeURIComponent(c) + '&t=' + Date.now();
   fetch(url, { cache: 'no-store' })
@@ -290,6 +332,10 @@ function encodeWav(samples, rate) {
 async function startTalk(ev) {
   if (ev) ev.preventDefault();
   if (talkRec) return;
+  if (phoneOnline === false) {
+    cmdStatus('⚠️ Installe l’APK v2.2 sur le téléphone pour pouvoir parler.');
+    return;
+  }
   const btn = document.getElementById('btnTalk');
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
     cmdStatus('Ce navigateur ne permet pas le micro.');

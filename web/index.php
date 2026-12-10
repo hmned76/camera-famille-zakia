@@ -194,13 +194,22 @@ if ($authed) {
 <html lang="fr">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Camera Famille Zakia</title>
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#1a237e">
+<link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Cameras Zakia">
 <style>
   :root { --blue:#3F51B5; --blue2:#3F74F6; --bg:#F5F6FA; }
   * { box-sizing:border-box; }
   body { margin:0; font-family:system-ui,Segoe UI,Roboto,Arial,sans-serif; background:var(--bg); color:#212121; }
-  header { background:linear-gradient(135deg,var(--blue),var(--blue2)); color:#fff; padding:20px 22px; }
+  header { background:linear-gradient(135deg,var(--blue),var(--blue2)); color:#fff;
+           padding:20px 22px; padding-top:calc(20px + env(safe-area-inset-top, 0px)); }
   header h1 { margin:0; font-size:22px; }
   header p { margin:4px 0 0; opacity:.85; font-size:13px; }
   main { max-width:920px; margin:22px auto; padding:0 16px; }
@@ -265,10 +274,36 @@ if ($authed) {
   </div>
 
   <div class="card">
-    <b>📲 Application Android (nouvelle version 2.1 — lampe corrigée)</b>
+    <b>📲 Application Android (version 2.2 — lampe, position, micro)</b>
     <p class="muted" style="margin:8px 0">Nécessaire pour le direct sur ce site. Code de l'app : <b>zakia2026</b></p>
     <a class="tag" href="apk/camera-zakia-v2.2.apk">⬇ Télécharger l'APK v2.2 (commandes site : lampe, position, micro)</a>
     <p class="muted" style="margin:8px 0;font-size:13px">Lampe : appui simple. Vision nuit (IR) : appui long sur le bouton lampe.</p>
+  </div>
+
+  <div class="card" id="pwaCard" style="display:none">
+    <b>📱 Installer sur iPhone / Android (sans APK)</b>
+    <p class="muted" style="margin:8px 0">
+      Le portail s'installe comme une application : icône sur l'écran d'accueil,
+      ouverture en plein écran, direct et commandes identiques.
+    </p>
+    <div id="pwaIos" style="display:none">
+      <p class="muted" style="margin:6px 0;line-height:1.6">
+        1. Ouvre cette page dans <b>Safari</b> (obligatoire sur iPhone).<br>
+        2. Touche le bouton <b>Partager</b> (carré avec une flèche vers le haut).<br>
+        3. Choisis <b>« Sur l'écran d'accueil »</b>, puis <b>Ajouter</b>.
+      </p>
+    </div>
+    <div id="pwaAndroid" style="display:none">
+      <button id="btnInstall" type="button">📲 Installer l'application</button>
+      <p class="muted" id="pwaHint" style="margin:8px 0 0">
+        Ou menu ⋮ du navigateur → « Installer l'application » / « Ajouter à l'écran d'accueil ».
+      </p>
+    </div>
+    <div id="pwaOther" style="display:none">
+      <p class="muted" style="margin:6px 0">
+        Ouvre ce site sur ton téléphone, puis utilise « Ajouter à l'écran d'accueil ».
+      </p>
+    </div>
   </div>
 
   <div class="card">
@@ -328,6 +363,49 @@ setInterval(function () {
     img.src = base + '&t=' + Date.now();
   });
 }, 1500);
+
+/* ---- PWA : installer le portail comme une application (iPhone / Android) ---- */
+(function () {
+  var card = document.getElementById('pwaCard');
+  if (!card) return; // page de connexion : rien à installer
+  var standalone = (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches)
+                   || window.navigator.standalone === true;
+  if (standalone) return; // déjà installée : on masque l'aide
+  card.style.display = '';
+  var ua = navigator.userAgent || '';
+  var isIos = /iphone|ipad|ipod/i.test(ua)
+              || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  var isAndroid = /android/i.test(ua);
+  var which = document.getElementById(isIos ? 'pwaIos' : (isAndroid ? 'pwaAndroid' : 'pwaOther'));
+  if (which) which.style.display = '';
+})();
+
+var pwaPrompt = null;
+window.addEventListener('beforeinstallprompt', function (e) {
+  e.preventDefault();
+  pwaPrompt = e;
+  var b = document.getElementById('btnInstall');
+  if (b) b.style.display = '';
+});
+window.addEventListener('appinstalled', function () {
+  var card = document.getElementById('pwaCard');
+  if (card) card.style.display = 'none';
+});
+var btnInstall = document.getElementById('btnInstall');
+if (btnInstall) btnInstall.addEventListener('click', function () {
+  if (!pwaPrompt) {
+    var h = document.getElementById('pwaHint');
+    if (h) h.textContent = 'Utilise le menu ⋮ du navigateur → « Installer l’application ».';
+    return;
+  }
+  pwaPrompt.prompt();
+  pwaPrompt.userChoice.finally(function () { pwaPrompt = null; });
+});
+
+if ('serviceWorker' in navigator &&
+    (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
+  navigator.serviceWorker.register('sw.js').catch(function () {});
+}
 </script>
 </body>
 </html>
