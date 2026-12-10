@@ -136,7 +136,8 @@ function liveimg(string $cam): void {
         echo '<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360"><rect width="100%" height="100%" fill="#0E1420"/><text x="50%" y="50%" fill="#9aa2b8" text-anchor="middle" font-family="Arial" font-size="16">Aperçu indisponible — ouvre l\'app pour l\'activer</text></svg>';
         exit;
     }
-    $url = preg_replace('#/Camera/$#', '/', $NEXTCLOUD['base']) . rawurlencode($cam) . '/live.jpg';
+    // base se termine déjà par .../Camera/ → ne PAS la raccourcir (sinon 404 !)
+    $url = $NEXTCLOUD['base'] . rawurlencode($cam) . '/live.jpg';
     $ch = curl_init($url);
     curl_setopt_array($ch, [
         CURLOPT_RETURNTRANSFER => true,
