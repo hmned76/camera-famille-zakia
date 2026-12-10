@@ -11,7 +11,7 @@ require __DIR__ . '/config.php';
 
 // Cookie de session protégé (pas lisible en JS, pas envoyé depuis un autre site)
 session_set_cookie_params([
-    'lifetime' => 0,
+    'lifetime' => 2592000, // cookie conservé 30 jours (plus de code toutes les 20 min)
     'path' => '/',
     'httponly' => true,
     'samesite' => 'Lax',
@@ -283,20 +283,27 @@ if ($authed) {
   </div>
 
   <div class="card">
-    <h2 style="margin-top:0">Enregistrements (Nextcloud)</h2>
+    <h2 style="margin-top:0">Caméras — aperçu live</h2>
     <?php if (!$folders): ?>
       <p class="muted">Aucun dossier de caméra ou Nextcloud non configuré.</p>
     <?php else: ?>
       <?php foreach ($folders as $f): ?>
         <div class="cam">
           <div style="flex:1">
-            <b><?= htmlspecialchars($f) ?></b><br>
-            <img src="index.php?action=liveimg&cam=<?= rawurlencode($f) ?>&t=<?= time() ?>"
-                 style="width:100%;max-width:420px;border-radius:10px;margin-top:6px"
-                 alt="aperçu <?= htmlspecialchars($f) ?>">
+            <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px;flex-wrap:wrap">
+              <span class="led on" style="width:10px;height:10px"></span>
+              <b><?= htmlspecialchars($f) ?></b>
+              <a class="tag" href="live.php?cam=<?= rawurlencode($f) ?>">▶ Voir en direct</a>
+            </div>
+            <a href="live.php?cam=<?= rawurlencode($f) ?>">
+              <img class="live-thumb" data-cam="<?= htmlspecialchars($f) ?>"
+                   src="relay.php?action=still&cam=<?= rawurlencode($f) ?>&t=<?= time() ?>"
+                   style="width:100%;max-width:520px;border-radius:10px;margin-top:2px;background:#0E1420"
+                   alt="aperçu <?= htmlspecialchars($f) ?>">
+            </a>
           </div>
           <?php if ($nc_open): ?>
-          <a class="tag" href="<?= htmlspecialchars($nc_open . rawurlencode($f)) ?>" target="_blank">Ouvrir</a>
+          <a class="tag" href="<?= htmlspecialchars($nc_open . rawurlencode($f)) ?>" target="_blank">Dossier</a>
           <?php endif; ?>
         </div>
       <?php endforeach; ?>
@@ -305,5 +312,15 @@ if ($authed) {
 <?php endif; ?>
 </main>
 <footer>Camera Famille Zakia — serveur privé</footer>
+<script>
+// Aperçus "live" : le téléphone envoie les images en continu au serveur.
+// On recharge l'image toutes les 1,5 s pour un rendu quasi temps réel.
+setInterval(function () {
+  document.querySelectorAll('img.live-thumb').forEach(function (img) {
+    var base = img.getAttribute('src').split('&t=')[0];
+    img.src = base + '&t=' + Date.now();
+  });
+}, 1500);
+</script>
 </body>
 </html>

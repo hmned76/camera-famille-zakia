@@ -9,7 +9,7 @@ require __DIR__ . '/config.php';
 require __DIR__ . '/lib_cameras.php';
 
 session_set_cookie_params([
-    'lifetime' => 0, 'path' => '/', 'httponly' => true,
+    'lifetime' => 2592000, 'path' => '/', 'httponly' => true,
     'samesite' => 'Lax', 'secure' => !empty($_SERVER['HTTPS']),
 ]);
 session_start();

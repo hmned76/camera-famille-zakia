@@ -62,6 +62,7 @@ public class ZakiaApp extends Application {
     public void onCreate() {
         super.onCreate();
         instance = this;
+        RelayPusher.start(); // relais live : n'envoie que si un viewer regarde le site
         registerNetworkCallback();
         new Thread(this::initSdk, "zakia-sdk-init").start();
     }

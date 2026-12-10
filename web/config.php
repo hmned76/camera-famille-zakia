@@ -1,4 +1,14 @@
 <?php
+// Sessions longue durée : ne plus redemander le code toutes les 20 minutes.
+// 1) Dossier PRIVÉ hors du dossier public : le nettoyage Debian (phpsessionclean)
+//    supprime /var/lib/php/sessions au bout de 24 min → source des déconnexions.
+$zakiaSessions = '/home/mned/.cache/zakia-sessions';
+if (!is_dir($zakiaSessions)) { @mkdir($zakiaSessions, 0700, true); }
+@chmod($zakiaSessions, 0700);
+ini_set('session.save_path', $zakiaSessions);
+// 2) Conservation 30 jours (cookie + GC PHP).
+ini_set('session.gc_maxlifetime', '2592000'); // 30 jours
+ini_set('session.cookie_lifetime', '2592000');
 /**
  * Camera Famille Zakia — configuration du portail web.
  * À modifier sur le serveur Linux (.199).

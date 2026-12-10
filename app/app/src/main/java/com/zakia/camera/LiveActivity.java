@@ -466,6 +466,7 @@ public class LiveActivity extends AppCompatActivity {
                 if (!uid.equalsIgnoreCase(devId) || jpg == null || len <= 0) return;
                 if (sit >= 0) streamSit = sit; // LE sit de la session vidéo réelle
                 framesReceived++;
+                RelayPusher.push(name, jpg, len); // relais live pour le site
                 android.graphics.Bitmap bmp = android.graphics.BitmapFactory.decodeByteArray(jpg, 0, len);
                 if (bmp == null) return; // trame incomplète : ignorer
                 if (mjpgFrames == 0) {

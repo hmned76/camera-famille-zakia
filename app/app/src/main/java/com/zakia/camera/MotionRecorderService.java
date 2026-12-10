@@ -166,6 +166,9 @@ public class MotionRecorderService extends Service {
     }
 
     private void handleFrame(Watch w, byte[] jpg, int len) {
+        // relais live pour le site : envoyer les images en continu (~3/s)
+        RelayPusher.push(w.name, jpg, len);
+
         // détection à ~3 fps max (le flux va jusqu'à 10 fps — inutile de tout analyser)
         w.frames++;
         if (w.frames % 3 != 0) return;

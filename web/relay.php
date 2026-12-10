@@ -1,0 +1,198 @@
+<?php
+/**
+ * Camera Famille Zakia — RELAIS LIVE
+ *
+ * Le téléphone (app Android) pousse les images du flux P2P ici :
+ *   POST relay.php?action=push&key=...&cam=<nom>   (corps = JPEG)
+ * Le site les rediffuse :
+ *   GET  relay.php?action=still&cam=<nom>          (dernière image, connecté requis)
+ *   GET  relay.php?action=stream&cam=<nom>         (flux MJPEG continu, connecté requis)
+ * La demande :
+ *   GET  relay.php?action=need&key=...             (le téléphone demande s'il doit envoyer)
+ *   GET  relay.php?action=watch&cam=<nom>          (le site signale qu'un viewer regarde)
+ *
+ * Les images sont stockées dans /dev/shm (RAM) : rien n'est écrit sur le disque.
+ */
+require __DIR__ . '/config.php';
+
+$RELAY_KEY = $RELAY_KEY ?? '';
+$DIR = '/dev/shm/zakia-live';
+if (!is_dir($DIR)) @mkdir($DIR, 0775, true);
+
+function live_safe(string $cam): string {
+    return preg_replace('/[^A-Za-z0-9_-]/', '_', $cam);
+}
+function live_jpg(string $dir, string $cam): string {
+    return $dir . '/' . live_safe($cam) . '.jpg';
+}
+function live_seq(string $dir, string $cam): string {
+    return $dir . '/' . live_safe($cam) . '.seq';
+}
+function live_watch(string $dir, string $cam): string {
+    return $dir . '/' . live_safe($cam) . '.watch';
+}
+function live_age(string $dir, string $cam): float {
+    $seq = @file_get_contents(live_seq($dir, $cam));
+    if ($seq === false || $seq === '') return 99999;
+    return microtime(true) - (float)$seq;
+}
+function live_touch(string $dir, string $cam): void {
+    @file_put_contents(live_watch($dir, $cam), sprintf('%.6f', microtime(true)));
+}
+function live_svg(string $text): void {
+    header('Content-Type: image/svg+xml');
+    header('Cache-Control: no-store');
+    echo '<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360">'
+       . '<rect width="100%" height="100%" fill="#0E1420"/>'
+       . '<text x="50%" y="50%" fill="#9aa2b8" text-anchor="middle" font-family="Arial" font-size="16">'
+       . htmlspecialchars($text, ENT_XML1, 'UTF-8') . '</text></svg>';
+    exit;
+}
+/** Vérifie la session SANS bloquer les autres requêtes (ferme tout de suite). */
+function relay_authed(): bool {
+    if (session_status() === PHP_SESSION_NONE) {
+        session_set_cookie_params([
+            'lifetime' => 2592000, 'path' => '/', 'httponly' => true,
+            'samesite' => 'Lax', 'secure' => !empty($_SERVER['HTTPS']),
+        ]);
+        session_start();
+    }
+    $ok = !empty($_SESSION['auth']);
+    session_write_close();
+    return $ok;
+}
+
+$action = $_GET['action'] ?? '';
+$cam = trim((string)($_GET['cam'] ?? ''));
+
+/* ------------------------------- PUSH ---------------------------------- */
+if ($action === 'push') {
+    $key = (string)($_GET['key'] ?? '');
+    if ($RELAY_KEY === '' || !hash_equals($RELAY_KEY, $key)) {
+        http_response_code(403); echo 'forbidden'; exit;
+    }
+    if ($cam === '' || strlen($cam) > 64) {
+        http_response_code(400); echo 'cam'; exit;
+    }
+    $body = file_get_contents('php://input');
+    if ($body === false || strlen($body) < 300) {
+        http_response_code(400); echo 'empty'; exit;
+    }
+    $f = live_jpg($DIR, $cam);
+    $tmp = $f . '.' . getmypid() . '.tmp';
+    if (@file_put_contents($tmp, $body) !== strlen($body)) {
+        @unlink($tmp);
+        http_response_code(500); echo 'write'; exit;
+    }
+    @rename($tmp, $f);                       // image d'abord...
+    @file_put_contents(live_seq($DIR, $cam), sprintf('%.6f', microtime(true))); // ...puis l'horodatage
+    header('Content-Type: text/plain');
+    echo 'ok'; exit;
+}
+
+/* -------------------- NEED : le téléphone doit-il envoyer ? ------------ */
+if ($action === 'need') {
+    $key = (string)($_GET['key'] ?? '');
+    if ($RELAY_KEY === '' || !hash_equals($RELAY_KEY, $key)) {
+        http_response_code(403); echo '0'; exit;
+    }
+    // "1" si quelqu'un regarde au moins une caméra depuis 20 s
+    $want = '0';
+    foreach (glob($DIR . '/*.watch') ?: [] as $wf) {
+        $v = @file_get_contents($wf);
+        if ($v !== false && (microtime(true) - (float)$v) < 20) { $want = '1'; break; }
+    }
+    header('Content-Type: text/plain');
+    echo $want; exit;
+}
+
+/* ------------------------------- STILL --------------------------------- */
+if ($action === 'still') {
+    if (!relay_authed()) { http_response_code(403); exit; }
+    if ($cam === '') live_svg('Caméra inconnue');
+    live_touch($DIR, $cam);                  // un viewer regarde → le téléphone enverra
+
+    $age = live_age($DIR, $cam);
+    if ($age <= 12) {
+        header('Content-Type: image/jpeg');
+        header('Cache-Control: no-store, no-cache, must-revalidate');
+        header('Content-Length: ' . filesize(live_jpg($DIR, $cam)));
+        readfile(live_jpg($DIR, $cam));
+        exit;
+    }
+    // Repli : dernière photo Nextcloud (live.jpg) si le téléphone pousse encore
+    if (!empty($NEXTCLOUD['pass'])) {
+        $url = $NEXTCLOUD['base'] . rawurlencode($cam) . '/live.jpg';
+        $ch = curl_init($url);
+        curl_setopt_array($ch, [
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_USERPWD => $NEXTCLOUD['user'] . ':' . $NEXTCLOUD['pass'],
+            CURLOPT_TIMEOUT => 3,
+        ]);
+        $data = curl_exec($ch);
+        $code = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        curl_close($ch);
+        if ($code === 200 && $data) {
+            header('Content-Type: image/jpeg');
+            header('Cache-Control: no-store');
+            echo $data; exit;
+        }
+    }
+    live_svg("Aperçu indisponible — ouvre l'app pour l'activer");
+}
+
+/* ------------------------------- WATCH --------------------------------- */
+if ($action === 'watch') {
+    if (!relay_authed()) { http_response_code(403); exit; }
+    if ($cam !== '') live_touch($DIR, $cam);
+    header('Content-Type: text/plain');
+    echo 'ok'; exit;
+}
+
+/* ------------------------------- STREAM -------------------------------- */
+if ($action === 'stream') {
+    if (!relay_authed()) { http_response_code(403); exit; }
+    if ($cam === '') { http_response_code(400); exit; }
+
+    @set_time_limit(0);
+    while (ob_get_level() > 0) { @ob_end_clean(); }
+    header('Content-Type: multipart/x-mixed-replace; boundary=zakiaframe');
+    header('Cache-Control: no-store, no-cache, must-revalidate');
+    header('Pragma: no-cache');
+    header('X-Accel-Buffering: no');
+
+    $f = live_jpg($DIR, $cam);
+    $wait = microtime(true) + 8;             // attendre la 1re image (le téléphone doit se réveiller)
+    while (!is_file($f) && microtime(true) < $wait) {
+        live_touch($DIR, $cam);
+        usleep(200000);
+    }
+
+    $lastSeq = '';
+    $start = time();
+    $idle = 0;
+    $lastTouch = 0;
+    while (!connection_aborted() && (time() - $start) < 1800) {  // 30 min max
+        if (time() - $lastTouch >= 5) { live_touch($DIR, $cam); $lastTouch = time(); }
+        clearstatcache(true, live_seq($DIR, $cam));
+        $seq = @file_get_contents(live_seq($DIR, $cam));
+        if ($seq !== false && $seq !== '' && $seq !== $lastSeq) {
+            $data = @file_get_contents($f);
+            if ($data !== false && $data !== '') {
+                $lastSeq = $seq;
+                $idle = 0;
+                echo "--zakiaframe\r\nContent-Type: image/jpeg\r\nContent-Length: " . strlen($data) . "\r\n\r\n";
+                echo $data . "\r\n";
+                flush();
+            }
+        } else {
+            $idle++;
+            if ($idle % 40 === 0) { echo " \r\n"; flush(); } // garde la connexion vivante
+        }
+        usleep(100000); // jusqu'à ~10 images/s
+    }
+    exit;
+}
+
+http_response_code(404);
+echo 'unknown action';

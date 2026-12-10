@@ -6,12 +6,23 @@
  */
 
 /* -------------------------- Découverte ONVIF --------------------------- */
-/* Résultat mis en cache 30 s : sinon la page attend ~3 s à chaque chargement. */
+/* Résultat mis en cache 60 s (dans /dev/shm, partagé entre requêtes). */
+function scan_cache_get(string $k, int $ttl): ?array {
+    $f = '/dev/shm/zakia-scan-' . md5($k) . '.json';
+    if (!is_file($f) || time() - filemtime($f) > $ttl) return null;
+    $d = json_decode((string)@file_get_contents($f), true);
+    return is_array($d) ? $d : null;
+}
+function scan_cache_put(string $k, array $v): void {
+    $f = '/dev/shm/zakia-scan-' . md5($k) . '.json';
+    @file_put_contents($f, json_encode($v));
+}
+
 function onvif_discover(): array {
-    static $cache = null;
-    if ($cache !== null && ($cache['t'] ?? 0) > time() - 30) return $cache['ips'];
+    $c = scan_cache_get('onvif', 60);
+    if ($c !== null) return $c;
     $ips = onvif_probe();
-    $cache = ['t' => time(), 'ips' => $ips];
+    scan_cache_put('onvif', $ips);
     return $ips;
 }
 
@@ -72,6 +83,9 @@ function looks_like_camera(string $ip): bool {
 }
 
 function lan_scan(string $prefix, array $ports): array {
+    $cacheKey = 'lan|' . $prefix . '|' . implode(',', $ports);
+    $c = scan_cache_get($cacheKey, 120);
+    if ($c !== null) return $c;
     $found = [];
     $handles = [];
     $mh = curl_multi_init();
@@ -102,7 +116,9 @@ function lan_scan(string $prefix, array $ports): array {
         curl_close($h['ch']);
     }
     curl_multi_close($mh);
-    return array_keys($found);
+    $ips = array_keys($found);
+    scan_cache_put($cacheKey, $ips);
+    return $ips;
 }
 
 /* ------------------------ Statut : caméra en ligne ---------------------- */
