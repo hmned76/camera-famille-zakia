@@ -1,11 +1,16 @@
 [Unit]
 Description=Tailscale famille-zakia (2e instance pour les caméras)
 After=network-online.target
+Wants=network-online.target
+# Ne jamais abandonner les redémarrages (service increvable)
+StartLimitIntervalSec=0
 
 [Service]
 ExecStart=/usr/sbin/tailscaled --tun=userspace-networking --socket=/home/mned/famille-zakia.sock --statedir=/home/mned/.config/tailscale-famille --port 41642
 Restart=always
-RestartSec=5
+RestartSec=3
+# Auto-réparation : réapplique le proxy HTTPS vers le portail après chaque démarrage
+ExecStartPost=-/bin/sh -c 'sleep 6; /usr/bin/tailscale --socket=/home/mned/famille-zakia.sock serve --bg http://127.0.0.1:8088'
 
 [Install]
 WantedBy=default.target

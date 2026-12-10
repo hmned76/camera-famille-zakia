@@ -1,0 +1,7 @@
+[Unit]
+Description=Watchdog famille-zakia (Tailscale + portail web)
+After=tailscale-famille-zakia.service camera-zakia-web.service
+
+[Service]
+Type=oneshot
+ExecStart=/home/mned/.local/bin/zakia-watchdog.sh
