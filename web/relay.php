@@ -48,6 +48,19 @@ function live_wav(string $dir, string $cam): string {
 function live_talkseq(string $dir, string $cam): string {
     return $dir . '/' . live_safe($cam) . '.talkseq';
 }
+function live_wake(string $dir, string $cam): string {
+    return $dir . '/' . live_safe($cam) . '.wake';
+}
+/** Image figée alors qu'un viewer regarde : demander au téléphone de reconnecter le P2P. */
+function live_request_reconnect(string $dir, string $cam, float $age): void {
+    if ($age <= 12 || !live_phone_online($dir, $cam)) return;
+    $wf = live_wake($dir, $cam);
+    $last = (float)@file_get_contents($wf);
+    $now = microtime(true);
+    if ($now - $last < 8.0) return;       // pas plus d'une demande toutes les 8 s
+    @file_put_contents($wf, sprintf('%.6f', $now));
+    live_enqueue($dir, $cam, 'reconnect');
+}
 /** Ajoute une commande horodatée à la file de la caméra (max 100 en attente). */
 function live_enqueue(string $dir, string $cam, string $cmd): void {
     $f = live_cmds($dir, $cam);
@@ -188,7 +201,7 @@ if ($action === 'cmd') {
     if (!relay_authed()) { http_response_code(403); exit; }
     if ($cam === '') { http_response_code(400); exit; }
     $c = trim((string)($_GET['cmd'] ?? ''));
-    if (!preg_match('/^(ptz:\d{1,3}:\d{1,3}:\d{1,3}|lamp:[01]|ir:[01]|mic:[01]|speaker:[01]|center|talk)$/', $c)) {
+    if (!preg_match('/^(ptz:\d{1,3}:\d{1,3}:\d{1,3}|lamp:[01]|ir:[01]|mic:[01]|speaker:[01]|center|talk|reconnect)$/', $c)) {
         http_response_code(400); echo 'bad'; exit;
     }
     live_touch($DIR, $cam);                  // garde le téléphone éveillé
@@ -242,11 +255,18 @@ if ($action === 'still') {
     live_touch($DIR, $cam);                  // un viewer regarde → le téléphone enverra
 
     $age = live_age($DIR, $cam);
-    if ($age <= 12) {
+    live_request_reconnect($DIR, $cam, $age);
+    $f = live_jpg($DIR, $cam);
+    // On sert TOUT DE SUITE la dernière image locale, même un peu ancienne :
+    // la page s'affiche sans attendre (le téléphone est réveillé juste après).
+    // Sans cela, chaque essai pouvait attendre Nextcloud 3 s → site « lent ».
+    if (is_file($f) && filesize($f) > 200 && $age <= 300) {
         header('Content-Type: image/jpeg');
         header('Cache-Control: no-store, no-cache, must-revalidate');
-        header('Content-Length: ' . filesize(live_jpg($DIR, $cam)));
-        readfile(live_jpg($DIR, $cam));
+        header('X-Zakia-Age: ' . (int)$age);
+        if ($age > 12) header('X-Zakia-Stale: 1');
+        header('Content-Length: ' . filesize($f));
+        readfile($f);
         exit;
     }
     // Repli : dernière photo Nextcloud (live.jpg) si le téléphone pousse encore
@@ -318,7 +338,10 @@ if ($action === 'stream') {
             }
         } else {
             $idle++;
-            if ($idle % 40 === 0) { echo " \r\n"; flush(); } // garde la connexion vivante
+            if ($idle % 40 === 0) {
+                live_request_reconnect($DIR, $cam, live_age($DIR, $cam)); // image figée ?
+                echo " \r\n"; flush(); // garde la connexion vivante
+            }
         }
         usleep(100000); // jusqu'à ~10 images/s
     }

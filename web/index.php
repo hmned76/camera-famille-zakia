@@ -268,9 +268,9 @@ if ($authed) {
   </div>
 
   <div class="card">
-    <b>📲 Application Android (version 2.5 — rapide en 4G/5G, lampe, position, micro)</b>
+    <b>📲 Application Android (version 2.6 — rapide en 4G/5G, lampe, position, micro)</b>
     <p class="muted" style="margin:8px 0">Nécessaire pour le direct sur ce site. Code de l'app : <b>zakia2026</b></p>
-    <a class="tag" href="apk/camera-zakia-v2.5.apk">⬇ Télécharger l'APK v2.5 (commandes site : lampe, position, micro)</a>
+    <a class="tag" href="apk/camera-zakia-v2.6.apk">⬇ Télécharger l'APK v2.6 (commandes site : lampe, position, micro)</a>
     <p class="muted" style="margin:8px 0;font-size:13px">Lampe : appui simple. Vision nuit (IR) : appui long sur le bouton lampe.</p>
   </div>
 

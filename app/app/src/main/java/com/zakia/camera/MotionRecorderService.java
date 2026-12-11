@@ -104,6 +104,18 @@ public class MotionRecorderService extends Service {
         for (final Watch w : watches.values()) {
             w.siteHandler = new SiteCommands.Handler() {
                 @Override public void onCommand(String cam, String cmd) {
+                    // Le site a vu l'image se figer : on reconnecte tout de suite
+                    // la session P2P (plus fiable que d'attendre le watchdog).
+                    if ("reconnect".equals(cmd)) {
+                        Log.w(TAG, "Site : image figée, reconnexion P2P de « " + w.name + " »");
+                        w.initialized = false;
+                        w.streamSit = -1;
+                        w.muteCycles = 0;
+                        StatusBridge.recheck(w.uid, (uid, online, code) -> {
+                            if (online && !uid.equalsIgnoreCase(suspendedUid)) startStream(w);
+                        });
+                        return;
+                    }
                     int sit = w.streamSit >= 0 ? w.streamSit : StatusBridge.sessionFor(w.uid);
                     if (sit < 0) sit = 0;
                     CameraOps.exec(w.uid, sit, cmd);
