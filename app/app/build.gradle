@@ -10,8 +10,8 @@ android {
         applicationId "com.zakia.camera"
         minSdk 24
         targetSdk 34
-        versionCode 5
-        versionName "2.3-boot"
+        versionCode 6
+        versionName "2.4-repair"
     }
 
     buildTypes {

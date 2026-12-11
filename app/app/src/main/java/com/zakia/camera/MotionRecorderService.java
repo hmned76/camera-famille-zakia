@@ -51,6 +51,7 @@ public class MotionRecorderService extends Service {
         volatile int frames = 0;
         volatile int streamSit = -1; // sit de la session qui livre les trames
         volatile int lastCheck = 0;
+        volatile int muteCycles = 0; // cycles du watchdog sans nouvelle trame
         volatile boolean initialized = false;
         volatile long lastLivePush = 0;
         volatile SiteCommands.Handler siteHandler;
@@ -136,17 +137,36 @@ public class MotionRecorderService extends Service {
         };
         ZakiaApp.addVideoListener(listener);
 
-        // watchdog : si une caméra ne livre plus de trames, redemander son flux
+        // watchdog : si une caméra ne livre plus de trames, redemander son flux,
+        // puis RECONNECTER la session P2P si elle reste muette (redémarrage de
+        // l'app, perte Wi‑Fi, caméra débranchée/rebranchée…).
         // (SAUF si elle est en train d'être regardée en Live)
         new Thread(() -> {
             while (running) {
                 try { Thread.sleep(12000); } catch (InterruptedException e) { return; }
                 for (Watch w : watches.values()) {
-                    if (w.uid.equalsIgnoreCase(suspendedUid)) continue; // Live ouvert dessus
+                    if (w.uid.equalsIgnoreCase(suspendedUid)) { // Live ouvert dessus
+                        w.lastCheck = w.frames;
+                        w.muteCycles = 0;
+                        continue;
+                    }
                     int now = w.frames;
                     if (now == w.lastCheck) {
-                        Log.w(TAG, "Flux muet pour « " + w.name + " » → redemande le flux");
-                        startStream(w);
+                        w.muteCycles++;
+                        if (w.muteCycles < 3) {
+                            Log.w(TAG, "Flux muet pour « " + w.name + " » → redemande le flux");
+                            startStream(w);
+                        } else {
+                            w.muteCycles = 0;
+                            Log.w(TAG, "Toujours muet pour « " + w.name + " » → RECONNEXION P2P");
+                            w.initialized = false; // nouvelle session = init complète
+                            w.streamSit = -1;
+                            StatusBridge.recheck(w.uid, (uid, online, code) -> {
+                                if (online && !uid.equalsIgnoreCase(suspendedUid)) startStream(w);
+                            });
+                        }
+                    } else {
+                        w.muteCycles = 0;
                     }
                     w.lastCheck = now;
                 }

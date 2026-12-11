@@ -44,6 +44,8 @@ public final class RelayPusher {
     private static volatile String activeBase = BASE_PUBLIC;
     // Clé partagée avec web/config.local.php ($RELAY_KEY) — injectée au build
     private static final String KEY = "12cc9cfff7e3b8fe4ef849af07e6e477";
+    /** Version de l'app, visible dans les journaux du serveur (diagnostic). */
+    public static final String APP_VER = "2.4";
 
     private static final MediaType JPEG = MediaType.parse("image/jpeg");
     private static final long MIN_INTERVAL_WIFI_MS = 350;  // ~3 images/s sur Wi‑Fi
@@ -139,7 +141,7 @@ public final class RelayPusher {
                 for (String base : bases()) {
                     try {
                         Request r = new Request.Builder()
-                                .url(base + "?action=need&key=" + KEY)
+                                .url(base + "?action=need&key=" + KEY + "&v=" + APP_VER)
                                 .build();
                         try (Response resp = CLIENT.newCall(r).execute()) {
                             String body = resp.body() != null ? resp.body().string() : "";
@@ -213,7 +215,7 @@ public final class RelayPusher {
             String body = null;
             for (String base : bases()) {
                 try (Response resp = CLIENT.newCall(new Request.Builder()
-                        .url(base + "?action=commands&key=" + KEY + "&cam=" + android.net.Uri.encode(cam))
+                        .url(base + "?action=commands&key=" + KEY + "&v=" + APP_VER + "&cam=" + android.net.Uri.encode(cam))
                         .build()).execute()) {
                     activeBase = base;
                     if (resp.body() != null) body = resp.body().string();
