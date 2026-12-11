@@ -46,7 +46,11 @@ public final class RelayPusher {
     private static final String KEY = "12cc9cfff7e3b8fe4ef849af07e6e477";
 
     private static final MediaType JPEG = MediaType.parse("image/jpeg");
-    private static final long MIN_INTERVAL_MS = 350; // ~3 images/s par caméra
+    private static final long MIN_INTERVAL_WIFI_MS = 350;  // ~3 images/s sur Wi‑Fi
+    private static final long MIN_INTERVAL_MOBILE_MS = 650; // ~1,5 image/s en 4G/5G
+
+    /** Vrai si le téléphone est sur Wi‑Fi (mis à jour sur changement de réseau). */
+    private static volatile boolean onWifi = false;
 
     private static final ConcurrentHashMap<String, Long> LAST = new ConcurrentHashMap<>();
     private static final ConcurrentHashMap<String, Boolean> BUSY = new ConcurrentHashMap<>();
@@ -68,7 +72,7 @@ public final class RelayPusher {
         d.setMaxRequestsPerHost(8);
         CLIENT = new OkHttpClient.Builder()
                 .dispatcher(d)
-                .connectTimeout(5, TimeUnit.SECONDS)
+                .connectTimeout(3, TimeUnit.SECONDS)
                 .writeTimeout(8, TimeUnit.SECONDS)
                 .readTimeout(8, TimeUnit.SECONDS)
                 .retryOnConnectionFailure(false)
@@ -77,11 +81,47 @@ public final class RelayPusher {
 
     private RelayPusher() { }
 
+    /**
+     * Changement de réseau (Wi‑Fi ↔ 4G/5G) : on repart de l'URL publique et on
+     * jette les connexions ouvertes sur l'ancien réseau (sinon chaque requête
+     * attend un timeout et tout paraît très lent en 4G).
+     */
+    public static void setNetwork(boolean wifi) {
+        onWifi = wifi;
+        activeBase = BASE_PUBLIC;
+        wanted = false;
+        LAST.clear();
+        try { CLIENT.connectionPool().evictAll(); } catch (Throwable ignored) { }
+    }
+
+    /** L'adresse LAN de la maison n'est utile que sur le Wi‑Fi de la maison. */
+    private static boolean onHomeLan() {
+        if (!onWifi) return false;
+        try {
+            java.util.Enumeration<java.net.NetworkInterface> en =
+                    java.net.NetworkInterface.getNetworkInterfaces();
+            while (en != null && en.hasMoreElements()) {
+                java.net.NetworkInterface ni = en.nextElement();
+                if (!ni.isUp() || ni.isLoopback()) continue;
+                for (java.net.InterfaceAddress ia : ni.getInterfaceAddresses()) {
+                    java.net.InetAddress a = ia.getAddress();
+                    if (a instanceof java.net.Inet4Address
+                            && a.getHostAddress().startsWith("192.168.100.")) return true;
+                }
+            }
+        } catch (Throwable ignored) { }
+        return false;
+    }
+
+    private static long minIntervalMs() {
+        return onWifi ? MIN_INTERVAL_WIFI_MS : MIN_INTERVAL_MOBILE_MS;
+    }
+
     private static List<String> bases() {
         LinkedHashSet<String> s = new LinkedHashSet<>();
         s.add(activeBase);
         s.add(BASE_PUBLIC);
-        s.add(BASE_LAN);
+        if (onHomeLan()) s.add(BASE_LAN); // jamais en 4G/5G : éviter les délais d'attente
         return new ArrayList<>(s);
     }
 
@@ -142,7 +182,7 @@ public final class RelayPusher {
         long now = System.currentTimeMillis();
 
         Long prev = LAST.get(folder);
-        if (prev != null && now - prev < MIN_INTERVAL_MS) return;
+        if (prev != null && now - prev < minIntervalMs()) return;
         if (Boolean.TRUE.equals(BUSY.get(folder))) return; // pas d'empilement si réseau lent
 
         LAST.put(folder, now);

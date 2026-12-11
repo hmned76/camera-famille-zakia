@@ -108,4 +108,19 @@
         android:layout_marginTop="18dp"
         android:text="Organisation des enregistrements :\nCamera/&lt;nom de la caméra&gt;/&lt;date&gt;/clip.avi"
         android:textSize="12sp" />
+
+    <Button
+        android:id="@+id/btn_battery"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="16dp"
+        android:text="🔋 Autoriser l'arrière-plan permanent (recommandé)" />
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
+        android:text="Sans cela, Android peut fermer l'app la nuit et le site web perd le direct."
+        android:textSize="12sp"
+        android:textColor="@color/zakia_text_light" />
 </LinearLayout>

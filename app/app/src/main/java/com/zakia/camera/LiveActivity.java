@@ -116,8 +116,25 @@ public class LiveActivity extends AppCompatActivity {
         };
         ZakiaApp.addListener(sessionListener);
 
+        qualityIndex = defaultQuality(); // HD en Wi‑Fi, Fluide en 4G/5G
         wireControls();
         connectAndStartVideo();
+    }
+
+    /** Qualité par défaut selon le réseau : le HD passe mal par le relais P2P
+     *  en 4G/5G, donc on démarre en « Fluide » sur données mobiles (bouton
+     *  Qualité toujours disponible pour repasser en HD). */
+    private int defaultQuality() {
+        try {
+            android.net.ConnectivityManager cm = (android.net.ConnectivityManager)
+                    getSystemService(android.content.Context.CONNECTIVITY_SERVICE);
+            android.net.NetworkCapabilities c =
+                    cm.getNetworkCapabilities(cm.getActiveNetwork());
+            if (c != null && c.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)) {
+                return 1; // HD sur Wi‑Fi (réseau local rapide)
+            }
+        } catch (Throwable ignored) { }
+        return 0; // Fluide en 4G/5G
     }
 
     /** Correspondance RÉELLE du SDK (extraite de YSxLite touchDirDow) :

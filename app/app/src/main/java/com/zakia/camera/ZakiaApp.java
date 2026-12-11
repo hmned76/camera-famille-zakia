@@ -128,6 +128,9 @@ public class ZakiaApp extends Application {
         int net = IlnkConstant.crntNet;
         if (net == lastRefreshedNet) return;
         lastRefreshedNet = net;
+        // Le relais web doit aussi changer d'adresse : sur 4G, inutile d'essayer
+        // le serveur de la maison (chaque essai coûtait 5 s).
+        RelayPusher.setNetwork(net == IlnkConstant.NET_STATUS_WIFI);
         try {
             Log.i(TAG, "Rafraîchissement P2P après réseau: " + reason + " net=" + net);
             manager.startFrdlistStatusChkTh();

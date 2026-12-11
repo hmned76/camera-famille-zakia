@@ -40,6 +40,16 @@ public class SettingsActivity extends AppCompatActivity {
 
         findViewById(R.id.btn_test).setOnClickListener(v -> test());
 
+        // Android ne doit jamais fermer l'app (elle est la passerelle du site web)
+        findViewById(R.id.btn_battery).setOnClickListener(v -> {
+            try {
+                android.net.Uri uri = android.net.Uri.parse("package:" + getPackageName());
+                startActivity(new Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, uri));
+            } catch (Throwable t) {
+                toast("Ouvre Réglages → Batterie → sans restriction pour cette app");
+            }
+        });
+
         // Enregistrement sur mouvement : démarre/arrête le service de surveillance
         androidx.appcompat.widget.SwitchCompat sw =
                 findViewById(R.id.sw_motion);
