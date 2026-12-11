@@ -8,18 +8,17 @@
 require __DIR__ . '/config.php';
 require __DIR__ . '/lib_cameras.php';
 
-session_set_cookie_params([
-    'lifetime' => 2592000, 'path' => '/', 'httponly' => true,
-    'samesite' => 'Lax', 'secure' => !empty($_SERVER['HTTPS']),
-]);
 session_start();
 
 $ADMIN_EMAILS = ['hmned76@gmail.com']; // l'administrateur — uniquement toi
 
+// Session de 15 minutes : le code admin est redemandé après expiration.
+$zakiaAuth = zakia_session_valid();
+if (!$zakiaAuth) unset($_SESSION['admin_auth']);
+
 // SI tu es déjà connecté sur la page des caméras en tant qu'administrateur,
 // l'accès admin est AUTOMATIQUE (pas de deuxième code à demander)
-if (!empty($_SESSION['auth'])
-        && in_array(strtolower($_SESSION['auth']), $ADMIN_EMAILS, true)) {
+if ($zakiaAuth && in_array(strtolower($_SESSION['auth']), $ADMIN_EMAILS, true)) {
     $_SESSION['admin_auth'] = true;
 }
 
@@ -94,7 +93,8 @@ if ($action === 'verify') {
             $s['tries']--; $_SESSION['admin_otp'] = $s;
             $error = "Code incorrect.";
         } else {
-            session_regenerate_id(true);
+            zakia_session_marquer($ADMIN_EMAILS[0]); // session de 15 minutes
+            $zakiaAuth = true;
             $_SESSION['admin_auth'] = true;
             unset($_SESSION['admin_otp']);
         }
@@ -102,7 +102,7 @@ if ($action === 'verify') {
 }
 
 if ($action === 'logout') {
-    if (csrf_ok()) { $_SESSION = []; session_destroy(); }
+    if (csrf_ok()) zakia_session_detruire();
     header('Location: admin.php'); exit;
 }
 
@@ -145,7 +145,7 @@ function writeHidden(array $list): bool {
     return $new !== null && file_put_contents($emailsFile, $new) !== false;
 }
 
-if (!empty($_SESSION['admin_auth'])) {
+if ($zakiaAuth && !empty($_SESSION['admin_auth'])) {
     if ($action === 'add' && csrf_ok()) {
         $new = strtolower(trim($_POST['email'] ?? ''));
         if (!filter_var($new, FILTER_VALIDATE_EMAIL)) $error = "Email invalide.";
@@ -181,7 +181,7 @@ if (!empty($_SESSION['admin_auth'])) {
     }
 }
 
-$admined = !empty($_SESSION['admin_auth']);
+$admined = $zakiaAuth && !empty($_SESSION['admin_auth']);
 $list = $admined ? readEmails() : [];
 $hiddenList = $admined ? readHidden() : [];
 

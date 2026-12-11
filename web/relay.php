@@ -83,16 +83,14 @@ function live_svg(string $text): void {
        . htmlspecialchars($text, ENT_XML1, 'UTF-8') . '</text></svg>';
     exit;
 }
-/** Vérifie la session SANS bloquer les autres requêtes (ferme tout de suite). */
+/** Vérifie la session (15 min max) SANS bloquer les autres requêtes. */
 function relay_authed(): bool {
     if (session_status() === PHP_SESSION_NONE) {
-        session_set_cookie_params([
-            'lifetime' => 2592000, 'path' => '/', 'httponly' => true,
-            'samesite' => 'Lax', 'secure' => !empty($_SERVER['HTTPS']),
-        ]);
+        // Paramètres de cookie définis dans config.php (15 minutes).
         session_start();
     }
-    $ok = !empty($_SESSION['auth']);
+    $ok = zakia_session_valid();  // expire aussi côté serveur après 15 min
+    $GLOBALS['zakia_restant'] = $ok ? zakia_session_restant() : 0;
     session_write_close();
     return $ok;
 }
@@ -303,7 +301,9 @@ if ($action === 'stream') {
     $start = time();
     $idle = 0;
     $lastTouch = 0;
-    while (!connection_aborted() && (time() - $start) < 1800) {  // 30 min max
+    // Le flux ne peut pas dépasser les 15 minutes de la session (max 30 min par sécurité).
+    $maxStream = min(1800, max(1, (int)($GLOBALS['zakia_restant'] ?? ZAKIA_SESSION_TTL)));
+    while (!connection_aborted() && (time() - $start) < $maxStream) {
         if (time() - $lastTouch >= 5) { live_touch($DIR, $cam); $lastTouch = time(); }
         clearstatcache(true, live_seq($DIR, $cam));
         $seq = @file_get_contents(live_seq($DIR, $cam));

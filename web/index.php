@@ -9,14 +9,8 @@
 
 require __DIR__ . '/config.php';
 
-// Cookie de session protégé (pas lisible en JS, pas envoyé depuis un autre site)
-session_set_cookie_params([
-    'lifetime' => 2592000, // cookie conservé 30 jours (plus de code toutes les 20 min)
-    'path' => '/',
-    'httponly' => true,
-    'samesite' => 'Lax',
-    'secure' => !empty($_SERVER['HTTPS']),
-]);
+// Cookie protégé (pas lisible en JS, pas envoyé depuis un autre site).
+// Les paramètres sont définis dans config.php : session de 15 minutes.
 session_start();
 
 // Jeton CSRF : les formulaires doivent le renvoyer, sinon la requête est rejetée
@@ -100,26 +94,22 @@ if ($action === 'verify') {
         $restant = $s['tries'];
         $error = "Code incorrect." . ($restant <= 2 ? " ($restant essai(s) restant(s))" : "");
     } else {
-        session_regenerate_id(true); // nouvelle session après connexion (anti fixation)
-        $_SESSION['auth'] = $s['email'];
+        zakia_session_marquer($s['email']); // nouvelle session de 15 minutes
         unset($_SESSION['otp']);
     }
     }
 }
 
 if ($action === 'logout') {
-    if (csrf_ok()) {
-        $_SESSION = [];
-        if (ini_get('session.use_cookies')) {
-            $p = session_get_cookie_params();
-            setcookie(session_name(), '', time() - 42000, $p['path'], $p['domain'], $p['secure'], $p['httponly']);
-        }
-        session_destroy();
-    }
+    if (csrf_ok()) zakia_session_detruire();
     header('Location: index.php'); exit;
 }
 
-$authed = !empty($_SESSION['auth']);
+// Session expirée au bout de 15 minutes : reconnexion par code obligatoire.
+$expired = !empty($_GET['expired']);
+if (!$expired && !empty($_SESSION['auth']) && !zakia_session_valid()) $expired = true;
+$authed = zakia_session_valid();
+$restant = $authed ? zakia_session_restant() : 0;
 /* Lien vers l'app Fichiers Nextcloud, déduit de l'URL WebDAV de config.php */
 $nc_open = '';
 if (preg_match('#^(https?://[^/]+)(.*?)/remote\.php#', $NEXTCLOUD['base'], $m)) {
@@ -242,7 +232,8 @@ if ($authed) {
 <?php if (!$authed): ?>
   <div class="card">
     <h2 style="margin-top:0">Connexion par code</h2>
-    <p class="muted">Le code est envoyé à votre adresse email autorisée.</p>
+    <?php if ($expired): ?><div class="err">⏱️ Session terminée (15 minutes). Entrez un nouveau code pour continuer.</div><?php endif; ?>
+    <p class="muted">Le code est envoyé à votre adresse email autorisée. Une session reste ouverte <b>15 minutes</b>, puis le code est redemandé.</p>
     <?php if ($error): ?><div class="err"><?= htmlspecialchars($error) ?></div><?php endif; ?>
     <?php if ($info): ?><div class="ok"><?= htmlspecialchars($info) ?></div><?php endif; ?>
     <form method="post" style="margin-bottom:12px">
@@ -268,15 +259,18 @@ if ($authed) {
       <b>Connecté : <?= htmlspecialchars($_SESSION['auth']) ?></b>
       <form method="post"><input type="hidden" name="action" value="logout"><input type="hidden" name="csrf" value="<?= htmlspecialchars($csrf) ?>"><button class="btn-secondary">Déconnexion</button></form>
     </div>
+    <p class="muted" id="sessionTimer" data-restant="<?= (int)$restant ?>" style="margin:10px 0 0">
+      ⏱️ Session ouverte encore <?= (int)ceil($restant / 60) ?> min — le code sera redemandé ensuite.
+    </p>
     <?php if (strtolower($_SESSION['auth']) === 'hmned76@gmail.com'): ?>
     <p style="margin:10px 0 0"><a href="admin.php">⚙️ Administration (emails autorisés, connexion admin)</a></p>
     <?php endif; ?>
   </div>
 
   <div class="card">
-    <b>📲 Application Android (version 2.4 — lampe, position, micro)</b>
+    <b>📲 Application Android (version 2.5 — rapide en 4G/5G, lampe, position, micro)</b>
     <p class="muted" style="margin:8px 0">Nécessaire pour le direct sur ce site. Code de l'app : <b>zakia2026</b></p>
-    <a class="tag" href="apk/camera-zakia-v2.4.apk">⬇ Télécharger l'APK v2.4 (commandes site : lampe, position, micro)</a>
+    <a class="tag" href="apk/camera-zakia-v2.5.apk">⬇ Télécharger l'APK v2.5 (commandes site : lampe, position, micro)</a>
     <p class="muted" style="margin:8px 0;font-size:13px">Lampe : appui simple. Vision nuit (IR) : appui long sur le bouton lampe.</p>
   </div>
 
@@ -405,6 +399,18 @@ if (btnInstall) btnInstall.addEventListener('click', function () {
 if ('serviceWorker' in navigator &&
     (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
   navigator.serviceWorker.register('sw.js').catch(function () {});
+}
+
+/* Compte à rebours de session : à 0, on redemande le code à toute la famille. */
+var st = document.getElementById('sessionTimer');
+if (st) {
+  var left = parseInt(st.getAttribute('data-restant') || '0', 10);
+  setInterval(function () {
+    left--;
+    if (left <= 0) { location.href = 'index.php?expired=1'; return; }
+    var m = Math.floor(left / 60), s = left % 60;
+    st.textContent = '⏱️ Session ouverte encore ' + m + ' min ' + (s < 10 ? '0' : '') + s + ' s';
+  }, 1000);
 }
 </script>
 </body>

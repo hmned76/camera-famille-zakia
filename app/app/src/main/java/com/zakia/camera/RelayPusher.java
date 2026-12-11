@@ -45,7 +45,7 @@ public final class RelayPusher {
     // Clé partagée avec web/config.local.php ($RELAY_KEY) — injectée au build
     private static final String KEY = "12cc9cfff7e3b8fe4ef849af07e6e477";
     /** Version de l'app, visible dans les journaux du serveur (diagnostic). */
-    public static final String APP_VER = "2.4";
+    public static final String APP_VER = "2.5";
 
     private static final MediaType JPEG = MediaType.parse("image/jpeg");
     private static final long MIN_INTERVAL_WIFI_MS = 350;  // ~3 images/s sur Wi‑Fi
@@ -119,6 +119,16 @@ public final class RelayPusher {
         return onWifi ? MIN_INTERVAL_WIFI_MS : MIN_INTERVAL_MOBILE_MS;
     }
 
+    /** Fréquence de « quelqu'un regarde ? » : plus réactif en 4G/5G. */
+    private static long needIntervalMs() {
+        return onWifi ? 1000 : 1500;
+    }
+
+    /** Fréquence de récupération des commandes du site (lampe, position…). */
+    private static long commandsIntervalMs() {
+        return onWifi ? 1000 : 900;
+    }
+
     private static List<String> bases() {
         LinkedHashSet<String> s = new LinkedHashSet<>();
         s.add(activeBase);
@@ -156,7 +166,7 @@ public final class RelayPusher {
                     wanted = false;
                     activeBase = BASE_PUBLIC; // on retentera l'URL publique en premier
                 }
-                try { Thread.sleep(5000); } catch (InterruptedException e) { return; }
+                try { Thread.sleep(needIntervalMs()); } catch (InterruptedException e) { return; }
             }
         }, "relay-need-poller");
         need.setDaemon(true);
@@ -168,7 +178,7 @@ public final class RelayPusher {
                     pollCommands();
                     retryPendingTalk();
                 } catch (Throwable ignored) { }
-                try { Thread.sleep(1500); } catch (InterruptedException e) { return; }
+                try { Thread.sleep(commandsIntervalMs()); } catch (InterruptedException e) { return; }
             }
         }, "relay-command-poller");
         cmds.setDaemon(true);

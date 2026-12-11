@@ -6,16 +6,14 @@
 require __DIR__ . '/config.php';
 require __DIR__ . '/lib_cameras.php';
 
-session_set_cookie_params([
-    'lifetime' => 2592000, 'path' => '/', 'httponly' => true,
-    'samesite' => 'Lax', 'secure' => !empty($_SERVER['HTTPS']),
-]);
 session_start();
 
-if (empty($_SESSION['auth'])) {
-    header('Location: index.php');
+// Session limitée à 15 minutes : au-delà, retour à la demande de code.
+if (!zakia_session_valid()) {
+    header('Location: index.php?expired=1');
     exit;
 }
+$restant = zakia_session_restant();
 
 // caméras = dossiers Nextcloud (cuisine, salle TV...)
 $cams = nextcloud_list($NEXTCLOUD);
@@ -26,6 +24,11 @@ $cam = trim((string)($_GET['cam'] ?? ''));
 if ($cam === '' || !in_array($cam, $cams, true)) {
     $cam = $cams[0] ?? '';
 }
+
+// Mode d'affichage :
+//   still  = mode économe (images successives, très fiable en 4G/5G) → défaut
+//   stream = flux MJPEG continu (mieux en Wi-Fi, plus fragile en mobile)
+$mode = (($_GET['mode'] ?? '') === 'stream') ? 'stream' : 'still';
 ?>
 <!DOCTYPE html>
 <html lang="fr">
@@ -95,6 +98,9 @@ if ($cam === '' || !in_array($cam, $cams, true)) {
   <a href="index.php" style="margin-left:auto">← Retour</a>
 </header>
 <main>
+<p class="muted" id="sessionTimer" data-restant="<?= (int)$restant ?>" style="text-align:right;margin:0 0 10px">
+  ⏱️ Session ouverte encore <?= (int)ceil($restant / 60) ?> min
+</p>
 <?php if (!$cams): ?>
   <div class="frame"><div class="empty">Aucune caméra configurée pour le moment.</div></div>
 <?php else: ?>
@@ -108,9 +114,9 @@ if ($cam === '' || !in_array($cam, $cams, true)) {
   <div class="frame">
     <div class="overlay"><span class="live-dot"></span> DIRECT — <?= htmlspecialchars($cam) ?></div>
     <img id="live"
-         src="relay.php?action=stream&cam=<?= rawurlencode($cam) ?>&t=<?= time() ?>"
+         src="<?= $mode === 'stream' ? 'relay.php?action=stream' : 'relay.php?action=still' ?>&cam=<?= rawurlencode($cam) ?>&t=<?= time() ?>"
          alt="Direct <?= htmlspecialchars($cam) ?>"
-         onerror="scheduleReload()">
+         <?= $mode === 'stream' ? 'onerror="scheduleReload()"' : '' ?>>
   </div>
 
   <div class="ctrls">
@@ -126,21 +132,40 @@ if ($cam === '' || !in_array($cam, $cams, true)) {
       <button id="btnIr" class="needs-phone">🌙 Vision nuit</button>
       <button id="btnTalk" class="needs-phone">🎤 Parler</button>
       <button id="btnRotate">🔄 Rotation 0°</button>
+      <button id="btnMode" title="Choisir le mode d'affichage">
+        <?= $mode === 'stream' ? '⚡ Mode économe (4G/5G)' : '🎞️ Flux continu (Wi-Fi)' ?>
+      </button>
     </div>
   </div>
   <p class="muted" id="phoneState">Vérification du téléphone…</p>
   <p class="muted" id="cmdStatus"></p>
 
   <p class="muted" style="margin-top:2px" id="hint">
-    Le direct vient du téléphone qui surveille la maison. Si l'image se fige,
-    la page se reconnecte automatiquement. « Parler » : maintiens le bouton en parlant,
-    relâche pour envoyer (12 s max). Les boutons Lampe / Position / Parler nécessitent
-    l'app v2.2 sur le téléphone (lien de téléchargement sur l'accueil).
+    Le direct vient du téléphone qui surveille la maison. Le <b>mode économe</b>
+    (par défaut) est le plus fiable en 4G/5G : chaque image est rechargée
+    indépendamment et la page réessaie toute seule en cas de coupure.
+    En Wi-Fi, « Flux continu » donne une image un peu plus fluide.
+    « Parler » : maintiens le bouton en parlant, relâche pour envoyer (12 s max).
   </p>
 <?php endif; ?>
 </main>
 <footer>Camera Famille Zakia — serveur privé</footer>
 <script>
+/* Session de 15 minutes : à expiration, on coupe le direct et on redemande le code. */
+(function () {
+  const st = document.getElementById('sessionTimer');
+  if (!st) return;
+  let left = parseInt(st.getAttribute('data-restant') || '0', 10);
+  setInterval(() => {
+    left--;
+    if (left <= 0) { location.href = 'index.php?expired=1'; return; }
+    const m = Math.floor(left / 60), s = left % 60;
+    st.textContent = '⏱️ Session ouverte encore ' + m + ' min ' + (s < 10 ? '0' : '') + s + ' s';
+  }, 1000);
+})();
+
+const MODE = <?= json_encode($mode) ?>;
+
 let tries = 0;
 function scheduleReload() {
   tries++;
@@ -153,14 +178,83 @@ function scheduleReload() {
     img.src = base + '&t=' + Date.now();
   }, Math.min(1000 * tries, 5000));
 }
-// Le flux MJPEG ne déclenche pas onerror quand il se coupe.
-// On ne recharge QUE si aucune image n'est jamais arrivée (naturalWidth = 0).
-// (Avant, « !img.complete » relançait le flux toutes les 8 s pour rien.)
-setInterval(() => {
+
+if (MODE === 'stream') {
+  // Le flux MJPEG ne déclenche pas onerror quand il se coupe.
+  // On ne recharge QUE si aucune image n'est jamais arrivée (naturalWidth = 0).
+  setInterval(() => {
+    const img = document.getElementById('live');
+    if (!img) return;
+    if (img.naturalWidth === 0) scheduleReload();
+  }, 8000);
+}
+
+/* --------- Mode économe : images successives (fiable en 4G/5G) ---------
+   Chaque image est une requête indépendante : une coupure réseau ne fige
+   pas la page, elle réessaie toute seule. La cadence s'adapte au débit. */
+function startStillMode() {
   const img = document.getElementById('live');
-  if (!img) return;
-  if (img.naturalWidth === 0) scheduleReload();
-}, 8000);
+  if (!img || !CAM) return;
+  const base = 'relay.php?action=still&cam=' + encodeURIComponent(CAM);
+  const conn = navigator.connection || navigator.mozConnection || navigator.webkitConnection || {};
+  const slowNet = conn.saveData === true || /(^|-)2g$|(^|-)3g$/.test(String(conn.effectiveType || ''));
+  let delay = slowNet ? 1200 : 650;
+  let failures = 0, busy = false, lastUrl = '', stopped = false;
+  const hintEl = document.getElementById('hint');
+  const defaultHint = hintEl ? hintEl.textContent : '';
+
+  function setHint(txt) {
+    if (hintEl) hintEl.textContent = txt;
+  }
+
+  async function tick() {
+    if (stopped) return;
+    if (document.hidden) { setTimeout(tick, 1000); return; }
+    if (busy) return;
+    busy = true;
+    const t0 = performance.now();
+    const ctrl = new AbortController();
+    const to = setTimeout(() => ctrl.abort(), 8000);
+    try {
+      const r = await fetch(base + '&t=' + Date.now(), { cache: 'no-store', signal: ctrl.signal });
+      clearTimeout(to);
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      const blob = await r.blob();
+      if (!blob || blob.size < 200) throw new Error('image vide');
+      const url = URL.createObjectURL(blob);
+      const old = lastUrl;
+      img.onload = () => { if (old) URL.revokeObjectURL(old); };
+      img.src = url;
+      lastUrl = url;
+      if (failures > 0) setHint(defaultHint);
+      failures = 0;
+      const ms = performance.now() - t0;
+      // Adaptation : réseau lent → cadence plus douce, réseau rapide → plus fluide.
+      if (ms > 1500 || slowNet) delay = 1200;
+      else if (ms > 700) delay = 850;
+      else delay = 520;
+    } catch (e) {
+      clearTimeout(to);
+      failures++;
+      delay = Math.min(4000, 700 * failures);
+      setHint('Réseau instable — reconnexion automatique (' + failures + ')…');
+    } finally {
+      busy = false;
+      if (!stopped) setTimeout(tick, delay);
+    }
+  }
+
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) { failures = 0; delay = slowNet ? 1200 : 650; }
+  });
+  tick();
+}
+
+const modeBtn = document.getElementById('btnMode');
+if (modeBtn) modeBtn.addEventListener('click', () => {
+  const next = MODE === 'stream' ? 'still' : 'stream';
+  location.href = 'live.php?cam=' + encodeURIComponent(CAM) + '&mode=' + next;
+});
 
 /* ------------------------- Commandes caméra ------------------------- */
 const CAM = <?= json_encode($cam, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP) ?>;
@@ -180,7 +274,7 @@ function setPhoneState(online) {
     el.classList.toggle('offline', online === false);
     el.textContent = online === true
       ? '✅ Téléphone connecté — les commandes sont actives.'
-      : '⚠️ App non à jour sur le téléphone : installe l’APK v2.4 (lien sur l’accueil). '
+      : '⚠️ App non à jour sur le téléphone : installe l’APK v2.5 (lien sur l’accueil). '
         + 'Les boutons Lampe / Position / Parler sont désactivés tant que l’app n’est pas ouverte.';
   }
   document.querySelectorAll('.needs-phone').forEach(b => b.classList.toggle('off', online === false));
@@ -200,7 +294,7 @@ setInterval(checkPhone, 4000);
 function sendCmd(c) {
   if (!CAM) return;
   if (phoneOnline === false) {
-    cmdStatus('⚠️ Impossible : l’app du téléphone n’est pas à jour (installe l’APK v2.4).');
+    cmdStatus('⚠️ Impossible : l’app du téléphone n’est pas à jour (installe l’APK v2.5).');
     return;
   }
   const url = 'relay.php?action=cmd&cam=' + encodeURIComponent(CAM)
@@ -333,7 +427,7 @@ async function startTalk(ev) {
   if (ev) ev.preventDefault();
   if (talkRec) return;
   if (phoneOnline === false) {
-    cmdStatus('⚠️ Installe l’APK v2.4 sur le téléphone pour pouvoir parler.');
+    cmdStatus('⚠️ Installe l’APK v2.5 sur le téléphone pour pouvoir parler.');
     return;
   }
   const btn = document.getElementById('btnTalk');
@@ -414,6 +508,9 @@ if (talkBtn) {
   talkBtn.addEventListener('lostpointercapture', () => stopTalk());
   talkBtn.addEventListener('contextmenu', e => e.preventDefault());
 }
+
+// Démarrage du mode économe (après le chargement de l'image et des réglages).
+if (MODE === 'still') startStillMode();
 </script>
 </body>
 </html>
