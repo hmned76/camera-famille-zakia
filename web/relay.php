@@ -53,7 +53,9 @@ function live_wake(string $dir, string $cam): string {
 }
 /** Image figée alors qu'un viewer regarde : demander au téléphone de reconnecter le P2P. */
 function live_request_reconnect(string $dir, string $cam, float $age): void {
-    if ($age <= 12 || !live_phone_online($dir, $cam)) return;
+    // On laisse d'abord au téléphone le temps de répondre à « quelqu'un regarde »
+    // (1 à 5 s selon la version de l'app) avant de forcer une reconnexion P2P.
+    if ($age <= 20 || !live_phone_online($dir, $cam)) return;
     $wf = live_wake($dir, $cam);
     $last = (float)@file_get_contents($wf);
     $now = microtime(true);
