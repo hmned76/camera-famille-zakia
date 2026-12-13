@@ -52,7 +52,7 @@ public final class StatusBridge {
     }
 
     /** Renseigne IP + MAC : DevConnectEx1 refuse de se connecter si la MAC est nulle. */
-    private static void fillNetwork(IlnkDevice d, String uid) {
+    public static void fillNetwork(IlnkDevice d, String uid) {
         try {
             SdkBridge.Found f = SdkBridge.findFor(uid);
             if (f != null) {

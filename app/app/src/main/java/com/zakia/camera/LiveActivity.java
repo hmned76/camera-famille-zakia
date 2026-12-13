@@ -1,87 +1,30 @@
 package com.zakia.camera;
 
-import android.Manifest;
-import android.content.pm.PackageManager;
+import android.opengl.GLSurfaceView;
 import android.os.Bundle;
-import android.os.Handler;
-import android.os.Looper;
 import android.util.Log;
-import android.view.MotionEvent;
-import android.view.View;
-import android.widget.Button;
-import android.widget.ImageView;
 import android.widget.TextView;
 import android.widget.Toast;
-
-import androidx.annotation.NonNull;
 import androidx.appcompat.app.AppCompatActivity;
-import androidx.core.app.ActivityCompat;
 
-import com.ilnk.IlnkApiMgr;
-import com.ilnk.bean.AV_ParamSetBean;
+import com.ilnk.bean.IlnkDevice;
 import com.ilnk.bean.IntegerBean;
-import com.ilnk.utils.AvcDecoder;
-
-import java.io.File;
-import java.io.FileOutputStream;
+import com.ilnk.utils.IlnkUtils;
 
 /**
- * Écran Live — mécanique YSxLite complète :
- * 1. session P2P partagée (le gestionnaire SDK entretient la connexion)
- * 2. séquence d'initialisation → commande flux → MJPEG affiché plein écran
- * 3. PTZ par COMMANDE CUSTOM 20553 (type/param/value — comme YSxLite cmdPtzSet)
- * 4. haut-parleur (1,2) / micro (1,3) — le SDK natif gère l'audio
- * 5. qualité Fluite/HD/SD/FHD = codes 255/254/253/252 d'YSxLite
- * 6. zoom d'affichage (comme YSxLite : agrandissement de l'image)
+ * Écran Live : affiche le flux vidéo de la caméra (H.264 via AvcDecoder + MyRender)
+ * + boutons PTZ/zoom. PTZ réels envoyés via le SDK (à calibrer).
  */
-public class LiveActivity extends AppCompatActivity {
+public class LiveActivity extends AppCompatActivity implements ZakiaApp.SdkVideoListener {
 
     private static final String TAG = "LiveActivity";
 
-    /** Qualités d'YSxLite (mStreamList de LiveSingleAty). */
-    private static final int[] QUALITY_CODES = {255, 254, 253, 252};
-    private static final String[] QUALITY_NAMES = {"Fluide", "HD", "SD", "FHD"};
-    private int qualityIndex = 1; // HD par défaut
-
     private String uid, name;
-    private TextView tvStatus;
-    private MyRender myRender;
-    private AvcDecoder avcDec;
-    private CameraStore store;
-    private volatile boolean connected = false;
-    private volatile boolean videoStarted = false;
-    private volatile int framesReceived = 0;
-    private volatile int mjpgFrames = 0;
-    private volatile boolean speakerOn = false;
-    private volatile boolean micOn = false;
-    private volatile boolean lampOn = false;
-    private volatile boolean irOn = false;
-    /** Vrai numéro de session de CETTE caméra, capturé sur l'événement status=10. */
-    private volatile int liveSit = -1;
-    /** LE sit de la session qui livre réellement les trames vidéo — la source
-     *  la plus fiable pour les commandes (PTZ, lampe, audio, qualité). */
-    private volatile int streamSit = -1;
-    private float zoomLevel = 1f;
-    /** Rotation de l'image (0/90/180/270) — comme YSxLite rotateValue, mémorisée par caméra. */
-    private volatile int rotateValue = 180; // ces caméras livrent l'image inversée par défaut
-    private android.graphics.Bitmap lastBitmap = null;
-    private final Object decHandle = new Object();
-    private File snapshotDir;
-
-    private final Handler ui = new Handler(Looper.getMainLooper());
-    private ZakiaApp.SdkVideoListener videoListener;
-    private ZakiaApp.SdkEventListener sessionListener;
-    private Thread videoKeeper;
-
-    /** Commandes envoyées depuis le site (lampe, pavé, message vocal). */
-    private final SiteCommands.Handler siteCmdHandler = new SiteCommands.Handler() {
-        @Override public void onCommand(String cam, String cmd) {
-            CameraOps.exec(uid, sessionOf(), cmd);
-        }
-        @Override public void onTalk(String cam, byte[] wav) {
-            TalkPlayer.play(getApplicationContext(), uid, sessionOf(), wav);
-        }
-    };
+    private GLSurfaceView glView;
+    private MyRender render;
+    private com.ilnk.utils.AvcDecoder avcDec;
+    private IlnkDevice device;
+    private boolean videoStarted = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -89,587 +32,118 @@ public class LiveActivity extends AppCompatActivity {
         setContentView(R.layout.activity_live);
         uid = getIntent().getStringExtra("uid");
         name = getIntent().getStringExtra("name");
-        store = new CameraStore(this);
         TextView title = findViewById(R.id.tv_title);
         title.setText(name != null ? name : (uid != null ? uid : "Live"));
-        tvStatus = findViewById(R.id.tv_status);
 
-        // rendu OpenGL (pour un futur flux H264/H265)
-        android.opengl.GLSurfaceView glView = findViewById(R.id.gl_video);
-        myRender = new MyRender(glView);
-        glView.setRenderer(myRender);
-        glView.setRenderMode(android.opengl.GLSurfaceView.RENDERMODE_WHEN_DIRTY);
-        glView.setVisibility(View.GONE); // le flux actuel est MJPEG
+        glView = findViewById(R.id.gl_video);
+        render = new MyRender(glView);
+        glView.setRenderer(render);
+        glView.setRenderMode(GLSurfaceView.RENDERMODE_CONTINUOUSLY);
 
-        snapshotDir = getExternalFilesDir("snapshots");
-        if (snapshotDir != null && !snapshotDir.exists()) snapshotDir.mkdirs();
+        TextView status = findViewById(R.id.tv_status);
+        status.setText("Connexion à la caméra...");
 
-        // capter le VRAI numéro de session de cette caméra : l'événement
-        // status=10 le transporte — c'est la seule source fiable (sit≠0 souvent !)
-        sessionListener = (devId, session, type, buf, len) -> {
-            if (type == 0 && uid != null && uid.equalsIgnoreCase(devId)
-                    && buf != null && len >= 4) {
-                int s = java.nio.ByteBuffer.wrap(buf)
-                        .order(java.nio.ByteOrder.LITTLE_ENDIAN).getInt();
-                if (s == 10 && session >= 0) liveSit = session;
-            }
-        };
-        ZakiaApp.addListener(sessionListener);
-
-        qualityIndex = defaultQuality(); // HD en Wi‑Fi, Fluide en 4G/5G
-        wireControls();
-        connectAndStartVideo();
-    }
-
-    /** Qualité par défaut selon le réseau : le HD passe mal par le relais P2P
-     *  en 4G/5G, donc on démarre en « Fluide » sur données mobiles (bouton
-     *  Qualité toujours disponible pour repasser en HD). */
-    private int defaultQuality() {
-        try {
-            android.net.ConnectivityManager cm = (android.net.ConnectivityManager)
-                    getSystemService(android.content.Context.CONNECTIVITY_SERVICE);
-            android.net.NetworkCapabilities c =
-                    cm.getNetworkCapabilities(cm.getActiveNetwork());
-            if (c != null && c.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)) {
-                return 1; // HD sur Wi‑Fi (réseau local rapide)
-            }
-        } catch (Throwable ignored) { }
-        return 0; // Fluide en 4G/5G
-    }
-
-    /** Correspondance RÉELLE du SDK (extraite de YSxLite touchDirDow) :
-     *  0 = bas, 1 = haut, 2 = droite, 3 = gauche, 12 = stop.
-     *  (Les constantes « PtzDirction » de la doc sont trompeuses — le code
-     *  réel de YSxLite inverse haut/bas et gauche/droite.) */
-    /** Bouton PTZ : appui = mouvement (valeur 10 = vitesse, comme les commandes
-     *  centre/original d'YSxLite), relâche = stop. */
-    private void wireControls() {
-        // ---- PTZ : appui = mouvement, relâche = arrêt (comme YSxLite) ----
-        ptzHold(R.id.btn_up, 1);
-        ptzHold(R.id.btn_down, 0);
-        ptzHold(R.id.btn_left, 3);
-        ptzHold(R.id.btn_right, 2);
-
-        // ---- Zoom d'affichage (agrandit l'image comme YSxLite) ----
-        findViewById(R.id.btn_zoom_in).setOnClickListener(v -> setZoom(zoomLevel * 1.25f));
-        findViewById(R.id.btn_zoom_out).setOnClickListener(v -> setZoom(zoomLevel / 1.25f));
-
-        // ---- Rotation de l'image (0/90/180/270) comme YSxLite ----
-        final String rotKey = "rot_" + (uid == null ? "" : uid);
-        try {
-            rotateValue = getSharedPreferences("zakia_live", MODE_PRIVATE).getInt(rotKey, 180);
-        } catch (Throwable ignored) { }
-        Button rotateBtn = (Button) findViewById(R.id.btn_rotate);
-        rotateBtn.setText("🔄" + (rotateValue == 0 ? "" : rotateValue + "°"));
-        rotateBtn.setOnClickListener(v -> {
-            rotateValue = (rotateValue + 90) % 360;
-            rotateBtn.setText("🔄" + (rotateValue == 0 ? "" : rotateValue + "°"));
-            getSharedPreferences("zakia_live", MODE_PRIVATE).edit().putInt(rotKey, rotateValue).apply();
-            // ré-appliquer immédiatement sur la dernière image affichée
-            android.graphics.Bitmap last = lastBitmap;
-            if (last != null) showRotated(last);
-            toast("Rotation : " + rotateValue + "°");
-        });
-
-        // ---- Lampe : éclairage blanc (projecteur) via la commande OFFICIELLE
-        //      du SDK « PEER_LIGHTFILL_ONOFF ». Appui long = vision nuit (IR). ----
-        Button lampBtn = (Button) findViewById(R.id.btn_lamp);
-        lampBtn.setOnClickListener(v -> {
-            lampOn = !lampOn;
-            cmdLamp(lampOn);
-            lampBtn.setPressed(lampOn);
-            toast(lampOn ? "💡 Lampe allumée" : "💡 Lampe éteinte");
-        });
-        lampBtn.setOnLongClickListener(v -> {
-            irOn = !irOn;
-            cmdIrCut(irOn);
-            toast(irOn ? "🌙 Vision nuit (IR) activée" : "☀️ Vision nuit (IR) désactivée");
-            return true;
-        });
-
-        // ---- Centre/réinitialisation PTZ : débloque le contrôleur de la caméra
-        //      (commande (0,10,10) = CENTER d'YSxLite) ----
-        findViewById(R.id.btn_center).setOnClickListener(v -> {
-            cmdPtzSet(0, 10, 10);   // variante valeur 10 (vitesse ?)
-            cmdPtzSet(0, 10, 0);    // variante valeur 0
-            toast("🎯 Recentrage envoyé — reteste les flèches");
-        });
-
-        // ---- Haut-parleur : écouter le son de la caméra ----
-        findViewById(R.id.btn_speaker).setOnClickListener(v -> {
-            speakerOn = !speakerOn;
-            cmdAudio(speakerOn);
-            toast(speakerOn ? "Haut-parleur activé" : "Haut-parleur coupé");
-        });
-
-        // ---- Micro : parler à la caméra (nécessite l'autorisation) ----
-        findViewById(R.id.btn_mic).setOnClickListener(v -> toggleMic());
-
-        // ---- Qualité Fluite/HD/SD/FHD ----
-        Button qualityBtn = (Button) findViewById(R.id.btn_quality);
-        qualityBtn.setText(QUALITY_NAMES[qualityIndex]);
-        qualityBtn.setOnClickListener(v -> {
-            qualityIndex = (qualityIndex + 1) % QUALITY_CODES.length;
-            qualityBtn.setText(QUALITY_NAMES[qualityIndex]);
-            requestVideo();
-            toast("Qualité : " + QUALITY_NAMES[qualityIndex]);
-        });
-
-        // ---- Capture d'écran ----
-        findViewById(R.id.btn_snapshot).setOnClickListener(v -> takeSnapshot());
-    }
-
-    /** Bouton PTZ : direction à l'appui (value=0 — la valeur qui fait VRAIMENT
-     *  bouger la caméra, testée), STOP au relâchement. */
-    private void ptzHold(int viewId, int direction) {
-        View btn = findViewById(viewId);
-        final android.os.Handler h = new android.os.Handler(Looper.getMainLooper());
-        final Runnable[] repeater = {null};
-        btn.setOnTouchListener((v, event) -> {
-            switch (event.getAction()) {
-                case MotionEvent.ACTION_DOWN:
-                    cmdPtzSet(0, direction, 0);
-                    if (repeater[0] != null) h.removeCallbacks(repeater[0]);
-                    repeater[0] = new Runnable() {
-                        @Override public void run() {
-                            if (!v.isPressed()) return;
-                            cmdPtzSet(0, direction, 0);
-                            h.postDelayed(this, 500);
-                        }
-                    };
-                    h.postDelayed(repeater[0], 500);
-                    v.setPressed(true);
-                    return true;
-                case MotionEvent.ACTION_UP:
-                case MotionEvent.ACTION_CANCEL:
-                    if (repeater[0] != null) { h.removeCallbacks(repeater[0]); repeater[0] = null; }
-                    cmdPtzSet(0, 12, 0); // STOP
-                    v.setPressed(false);
-                    return true;
-            }
-            return false;
-        });
-    }
-
-    /** File SÉRIalisée pour les commandes PTZ : si le stop partait avant la
-     *  dernière direction (threads parallèles), la caméra repartait sans fin ! */
-    private static final java.util.concurrent.ExecutorService PTZ_QUEUE =
-            java.util.concurrent.Executors.newSingleThreadExecutor();
-
-    /**
-     * COMMANDE PTZ CUSTOM 20553 — fidèle à YSxLite PackCustCmd :
-     * en-tête de 12 OCTETS {01 0A, cmd, len+4, FF FF, 00 00 00 00}
-     * + charge {type, param, value} en gros-boutiste = 24 octets au total.
-     */
-    private void cmdPtzSet(int type, int param, int value) {
-        if (!connected) return;
-        PTZ_QUEUE.execute(() -> {
-            try {
-                byte[] pkt = new byte[24];
-                pkt[0] = 0x01; pkt[1] = 0x0A;                 // CustCmdStart
-                pkt[2] = (byte) (20553 >> 8);                 // commande 20553
-                pkt[3] = (byte) 20553;
-                pkt[4] = 0x00; pkt[5] = 0x10;                 // longueur charge 12+4
-                pkt[6] = (byte) 0xFF; pkt[7] = (byte) 0xFF;  // destinataire
-                pkt[8] = 0; pkt[9] = 0; pkt[10] = 0; pkt[11] = 0; // fin d'en-tête (12 octets !)
-                putIntBE(pkt, 12, type);
-                putIntBE(pkt, 16, param);
-                putIntBE(pkt, 20, value);
-                IlnkApiMgr.CustCmdSend(uid, sessionOf(), pkt);
-                Log.d(TAG, "PTZ type=" + type + " param=" + param + " value=" + value + " (24 octets)");
-            } catch (Throwable t) {
-                Log.e(TAG, "PTZ impossible", t);
-            }
-        });
-    }
-
-    private static void putIntBE(byte[] a, int off, int v) {
-        a[off] = (byte) (v >> 24); a[off + 1] = (byte) (v >> 16);
-        a[off + 2] = (byte) (v >> 8); a[off + 3] = (byte) v;
-    }
-
-    /** Lampe de la caméra — commande OFFICIELLE du SDK :
-     *  AV_CMD / PEER_LIGHTFILL_ONOFF (18) avec un IntegerBean 1 = ON, 0 = OFF.
-     *  L'ancienne commande « custom 20591 » n'existe pas dans le protocole :
-     *  c'est pour ça que la lampe ne réagissait pas. */
-    private void cmdLamp(boolean on) {
-        if (!connected) return;
-        new Thread(() -> {
-            try {
-                IntegerBean b = new IntegerBean();
-                b.setValue(on ? 1 : 0);
-                IlnkApiMgr.AsynCmdSend(uid, sessionOf(),
-                        IlnkApiMgr.CmdType.AV_CMD,
-                        IlnkApiMgr.AvCtrl.PEER_LIGHTFILL_ONOFF, b);
-                Log.d(TAG, "Lampe (lightfill) " + (on ? "ON" : "OFF"));
-            } catch (Throwable t) {
-                Log.e(TAG, "Lampe impossible", t);
-            }
-        }, "zakia-lamp").start();
-    }
-
-    /** Vision nuit : filtre IR (AV_CMD / PEER_IRCUT_ONOFF). */
-    private void cmdIrCut(boolean on) {
-        if (!connected) return;
-        new Thread(() -> {
-            try {
-                IntegerBean b = new IntegerBean();
-                b.setValue(on ? 1 : 0);
-                IlnkApiMgr.AsynCmdSend(uid, sessionOf(),
-                        IlnkApiMgr.CmdType.AV_CMD,
-                        IlnkApiMgr.AvCtrl.PEER_IRCUT_ONOFF, b);
-                Log.d(TAG, "IRCUT " + (on ? "ON" : "OFF"));
-            } catch (Throwable t) {
-                Log.e(TAG, "IRCUT impossible", t);
-            }
-        }, "zakia-ircut").start();
-    }
-
-    /** Haut-parleur / micro : le SDK natif gère l'audio une fois la commande envoyée. */
-    private void cmdAudio(boolean on) {
-        new Thread(() -> {
-            try {
-                IntegerBean b = new IntegerBean();
-                b.setValue(on ? 1 : 0);
-                IlnkApiMgr.AsynCmdSend(uid, sessionOf(), 1, 2, b); // haut-parleur
-            } catch (Throwable t) {
-                Log.e(TAG, "Haut-parleur impossible", t);
-            }
-        }, "zakia-audio").start();
-    }
-
-    private void toggleMic() {
-        if (micOn) {
-            micOn = false;
-            cmdMic(false);
-            toast("Micro coupé");
-            return;
-        }
-        if (ActivityCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
-                != PackageManager.PERMISSION_GRANTED) {
-            ActivityCompat.requestPermissions(this,
-                    new String[]{Manifest.permission.RECORD_AUDIO}, 77);
-            return;
-        }
-        micOn = true;
-        cmdMic(true);
-        toast("Micro activé — parle !");
-    }
-
-    private void cmdMic(boolean on) {
-        new Thread(() -> {
-            try {
-                IntegerBean b = new IntegerBean();
-                b.setValue(on ? 1 : 0);
-                IlnkApiMgr.AsynCmdSend(uid, sessionOf(), 1, 3, b); // micro
-            } catch (Throwable t) {
-                Log.e(TAG, "Micro impossible", t);
-            }
-        }, "zakia-mic").start();
+        ZakiaApp.addVideoListener(this);
     }
 
     @Override
-    public void onRequestPermissionsResult(int req, @NonNull String[] perms, @NonNull int[] results) {
-        super.onRequestPermissionsResult(req, perms, results);
-        if (req == 77 && results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) {
-            micOn = true;
-            cmdMic(true);
-            toast("Micro activé — parle !");
-        }
-    }
-
-    /** Zoom d'affichage : agrandit l'image autour du centre. */
-    private void setZoom(float z) {
-        zoomLevel = Math.max(1f, Math.min(5f, z));
-        ImageView iv = findViewById(R.id.iv_mjpg);
-        iv.setScaleX(zoomLevel);
-        iv.setScaleY(zoomLevel);
-    }
-
-    /** Applique la rotation courante puis affiche (comme YSxLite updateRotate). */
-    private void showRotated(android.graphics.Bitmap bmp) {
-        if (bmp == null) return;
-        ImageView iv = findViewById(R.id.iv_mjpg);
-        if (rotateValue == 0) {
-            iv.setImageBitmap(bmp);
-            return;
-        }
-        android.graphics.Matrix m = new android.graphics.Matrix();
-        m.postRotate(rotateValue);
-        try {
-            android.graphics.Bitmap rotated = android.graphics.Bitmap
-                    .createBitmap(bmp, 0, 0, bmp.getWidth(), bmp.getHeight(), m, true);
-            iv.setImageBitmap(rotated);
-        } catch (Throwable t) {
-            iv.setImageBitmap(bmp); // secours : image sans rotation
-        }
-    }
-
-    /** Capture l'image MJPEG courante, la sauvegarde et l'envoie vers Nextcloud. */
-    private void takeSnapshot() {
-        ImageView iv = findViewById(R.id.iv_mjpg);
-        android.graphics.Bitmap bmp = null;
-        try {
-            iv.setDrawingCacheEnabled(true);
-            bmp = android.graphics.Bitmap.createBitmap(iv.getDrawingCache());
-            iv.setDrawingCacheEnabled(false);
-        } catch (Throwable ignored) { }
-        if (bmp == null) { toast("Aucune image à capturer"); return; }
-        try {
-            String date = new java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.FRANCE)
-                    .format(new java.util.Date());
-            String time = new java.text.SimpleDateFormat("HHmmss", java.util.Locale.FRANCE)
-                    .format(new java.util.Date());
-            File f = new File(snapshotDir, "photo_" + time + ".jpg");
-            try (FileOutputStream os = new FileOutputStream(f)) {
-                bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, os);
-            }
-            toast("📸 Photo enregistrée — envoi au serveur...");
-
-            // envoi vers Nextcloud : Camera/<caméra>/<date>/photo_HHmmss.jpg
-            String base = store.ncBase();
-            String user = store.ncUser(), pass = store.ncPass();
-            if (base == null || base.isEmpty()) base = WebDavClient.buildBase(store.ncUrl(), user);
-            if (base.isEmpty() || pass.isEmpty()) {
-                toast("📸 Photo gardée dans le téléphone (Nextcloud non configuré)");
-                return;
-            }
-            String remote = PlaybackActivity.safeFolderName(name != null ? name : uid)
-                    + "/" + date + "/" + f.getName();
-            new WebDavUploader(base, user, pass).upload(f, remote, (ok, msg) -> {
-                if (ok) toast("✅ Photo envoyée au serveur : " + remote);
-                else toast("⚠️ Photo gardée localement (serveur : " + msg + ")");
-            });
-        } catch (Throwable t) {
-            toast("Échec photo : " + t.getMessage());
-        }
-    }
-
-    private void connectAndStartVideo() {
-        if (!ZakiaApp.isSdkReady()) {
-            ui.postDelayed(this::connectAndStartVideo, 3000);
-            return;
-        }
-        status("Vérification de la connexion…");
-        // Partage la session P2P de l'accueil : jamais de second DevConnect
-        StatusBridge.check(uid, (checkedUid, online, code) -> runOnUiThread(() -> {
-            if (isFinishing() || isDestroyed()) return;
+    protected void onResume() {
+        super.onResume();
+        if (uid == null) return;
+        StatusBridge.recheck(uid, (u, online, code) -> runOnUiThread(() -> {
+            TextView status = findViewById(R.id.tv_status);
             if (!online) {
-                connected = false;
-                status("Caméra injoignable (état " + code + "). Vérifie le Wi‑Fi/4G et réessaie.");
+                status.setText("Caméra hors ligne (code " + code + ")");
                 return;
             }
-            connected = true;
-            showPtzHintOnce();
-            // dire au service de surveillance : NE PAS gérer ce flux
-            // (sinon le Live et le service se battent et la caméra coupe tout)
-            MotionRecorderService.suspendedUid = uid;
-            startVideo();
+            status.setText("Caméra en ligne — démarrage du flux...");
+            startLive();
         }));
     }
 
-    private int sessionOf() {
-        // le sit de la session qui livre RÉELLEMENT la vidéo = le plus fiable
-        if (streamSit >= 0) return streamSit;
-        // sinon le sit capté sur l'événement status=10 de cette caméra
-        if (liveSit >= 0) return liveSit;
-        return StatusBridge.sessionFor(uid);
-    }
-
-    /** Le GARDIEN du flux : un seul thread qui (re)demande le flux tant qu'aucune
-     *  trame n'arrive, et le redemande si l'image se bloque. Auto-réparateur. */
-    private void startVideo() {
+    private void startLive() {
         if (videoStarted) return;
         videoStarted = true;
-        status("Caméra connectée — démarrage du flux vidéo…");
+        int session = StatusBridge.sessionFor(uid);
+        if (device == null) {
+            device = IlnkUtils.buildDevice(uid, uid, "");
+            if (device == null) {
+                device = new IlnkDevice();
+                device.setDevId(uid);
+                device.setDevName(uid);
+                device.setUser(com.ilnk.constants.IlnkConstant.DEFAULT_DEV_USR);
+                device.setPwd(com.ilnk.constants.IlnkConstant.DEFAULT_DEV_PWD);
+            }
+            device.setAutoConn(5);
+            StatusBridge.fillNetwork(device, uid);
+        }
+        device.setSit(session);
 
-        videoListener = new ZakiaApp.SdkVideoListener() {
-            @Override public void onH264(String devId, int sit, byte[] buf, int len, int frameType, int param) {
-                if (!uid.equalsIgnoreCase(devId) || buf == null || len <= 0) return;
-                if (sit >= 0) streamSit = sit; // LE sit de la session vidéo réelle
-                framesReceived++;
-                synchronized (decHandle) {
-                    if (avcDec == null) {
-                        Log.i(TAG, "Première trame H264 len=" + len);
-                        avcDec = new AvcDecoder(uid, sessionOf(), 0, 0);
-                        avcDec.setCallback(new AvcDecoder.ICallBack() {
-                            @Override public void onDecFrame(String d, int w, int h, byte[] yuv, int a, int b) { }
-                            @Override public void onDecFrame(String d, int a, int b, byte[] yuv, int c, int d2, int w, int h) {
-                                if (myRender != null && w > 0 && h > 0) {
-                                    myRender.writeSample(yuv, w, h);
-                                    runOnUiThread(() -> status(""));
-                                }
-                            }
-                        });
-                        avcDec.StartDecThread();
-                        avcDec.startYuvPrcTh();
-                        runOnUiThread(() -> findViewById(R.id.gl_video).setVisibility(View.VISIBLE));
+        try {
+            IntegerBean ib = new IntegerBean();
+            ib.setValue(1);
+            com.ilnk.IlnkApiMgr.SynCmdSend(uid, session, 1, 0, ib);
+            Log.d(TAG, "cmdVideoCtrl(1) envoyé, session=" + session);
+        } catch (Throwable t) {
+            Log.e(TAG, "cmdVideoCtrl failed", t);
+        }
+    }
+
+    private void startHwDec(String devId, int session) {
+        try {
+            if (com.ilnk.utils.IlnkUtils.IsSupportAvcCodec()) {
+                avcDec = new com.ilnk.utils.AvcDecoder(devId, 0, 0, 0);
+                avcDec.setCallback(new com.ilnk.utils.AvcDecoder.ICallBack() {
+                    @Override
+                    public void onDecFrame(String s, int sit, int stream, byte[] yuv, int w, int h) {
                     }
-                    avcDec.putData(buf, frameType, len, param);
-                }
-            }
-
-            @Override public void onMjpg(String devId, int sit, byte[] jpg, int len) {
-                if (!uid.equalsIgnoreCase(devId) || jpg == null || len <= 0) return;
-                if (sit >= 0) streamSit = sit; // LE sit de la session vidéo réelle
-                framesReceived++;
-                RelayPusher.push(name, jpg, len); // relais live pour le site
-                SiteCommands.register(name, siteCmdHandler); // commandes du site
-                android.graphics.Bitmap bmp = android.graphics.BitmapFactory.decodeByteArray(jpg, 0, len);
-                if (bmp == null) return; // trame incomplète : ignorer
-                if (mjpgFrames == 0) {
-                    Log.i(TAG, "Première image MJPEG " + bmp.getWidth() + "x" + bmp.getHeight()
-                            + " sit=" + sessionOf());
-                    runOnUiThread(() -> status(""));
-                }
-                mjpgFrames++;
-                lastBitmap = bmp;
-                final android.graphics.Bitmap f = bmp;
-                runOnUiThread(() -> showRotated(f));
-            }
-        };
-        ZakiaApp.addVideoListener(videoListener);
-
-        videoKeeper = new Thread(() -> {
-            int lastCount = -1;
-            int quietRounds = 0;
-            int stallCount = 0;
-            while (connected && !isFinishing() && !isDestroyed()) {
-                int now = framesReceived;
-                if (now != lastCount) {
-                    // le flux coule
-                    lastCount = now;
-                    quietRounds = 0;
-                    stallCount = 0;
-                } else {
-                    quietRounds++;
-                    if (quietRounds >= 3) { // ~9 s sans nouvelle trame (patience : le MJPEG peut avoir des trous)
-                        quietRounds = 0;
-                        stallCount++;
-                        if (stallCount >= 2) {
-                            // deux blocages d'affilée → la session elle-même est morte :
-                            // reconnexion complète (comme thSessionReStartEx d'YSxLite)
-                            Log.w(TAG, "Flux mort (" + now + " trames) → RECONNEXION de la session");
-                            runOnUiThread(() -> status("Reconnexion à la caméra..."));
-                            StatusBridge.recheck(uid, (u, online, code) -> runOnUiThread(() -> {
-                                if (!online) {
-                                    connected = false;
-                                    status("Caméra injoignable — réessaie plus tard");
-                                    return;
-                                }
-                                liveSit = -1; // nouveau sit possible après reconnexion
-                                streamSit = -1;
-                                initSequence();
-                                requestVideo();
-                            }));
-                            stallCount = 0;
-                        } else {
-                            // simple trou dans le flux : renvoyer SEULEMENT la commande
-                            // vidéo (jamais l'init complète — elle perturbe le flux,
-                            // YSxLite ne renvoie que cmdVideoCtrl dans onVideoLost)
-                            Log.w(TAG, "Flux muet (trames=" + now + ", sit=" + sessionOf()
-                                    + ") → commande vidéo seule");
-                            requestVideo();
+                    @Override
+                    public void onDecFrame(String s, int sit, int stream, byte[] yuv, int w, int h, int srcSize, int srcPts) {
+                        if (yuv != null && w > 0 && h > 0) {
+                            render.setYuv(yuv, w, h);
                         }
                     }
-                }
-                try { Thread.sleep(3000); } catch (InterruptedException e) { return; }
+                });
             }
-        }, "zakia-video-keeper");
-        videoKeeper.start();
-        initSequence();
-        requestVideo();
-    }
-
-    /** Séquence d'initialisation YSxLite — UNE FOIS par connexion (jamais répétée :
-     *  re-envoyer ces requêtes perturbe le flux de la caméra). */
-    private void initSequence() {
-        new Thread(() -> {
-            try {
-                int sit = sessionOf();
-                if (sit < 0) sit = 0;
-                IlnkApiMgr.AsynCmdSend(uid, sit, 0, 17, null);   // statut appareil
-                Thread.sleep(250);
-                IlnkApiMgr.AsynCmdSend(uid, sit, 1, 5, null);    // paramètres vidéo
-                Thread.sleep(250);
-                IlnkApiMgr.AsynCmdSend(uid, sit, 1, 7, null);    // paramètres audio
-                Thread.sleep(250);
-                IlnkApiMgr.AsynCmdSend(uid, sit, 0, 1, null);    // paramètres exploitant
-                Thread.sleep(250);
-                IlnkApiMgr.AsynCmdSend(uid, sit, 1, 6, new AV_ParamSetBean(6, 230)); // sortie audio
-                Thread.sleep(400);
-            } catch (Throwable t) {
-                Log.e(TAG, "Initialisation impossible", t);
-            }
-        }, "zakia-video-init").start();
-    }
-
-    /** UNE commande de flux (répétable sans risque) — comme YSxLite onVideoLost. */
-    private void requestVideo() {
-        new Thread(() -> {
-            try {
-                int sit = sessionOf();
-                if (sit < 0) sit = 0;
-                IntegerBean stream = new IntegerBean();
-                stream.setValue(QUALITY_CODES[qualityIndex]);
-                int ret = IlnkApiMgr.SynCmdSend(uid, sit, 1, 0, stream);
-                Log.i(TAG, "Flux " + QUALITY_NAMES[qualityIndex]
-                        + " ret=" + ret + " sit=" + sit);
-                // CAPACITÉ AUDIO de la session — sans (1,9,1) : pas de son ni de micro
-                Thread.sleep(300);
-                IntegerBean cap = new IntegerBean();
-                cap.setValue(1);
-                IlnkApiMgr.AsynCmdSend(uid, sit, 1, 9, cap);
-                // haut-parleur ON par défaut (écouter la pièce, comme YSxLite onResume)
-                Thread.sleep(200);
-                IntegerBean spk = new IntegerBean();
-                spk.setValue(1);
-                IlnkApiMgr.AsynCmdSend(uid, sit, 1, 2, spk);
-                speakerOn = true;
-            } catch (Throwable t) {
-                Log.e(TAG, "Commande flux impossible", t);
-            }
-        }, "zakia-video-req").start();
-    }
-
-    private void status(String s) { runOnUiThread(() -> tvStatus.setText(s)); }
-    private void toast(String s) { runOnUiThread(() -> Toast.makeText(this, s, Toast.LENGTH_SHORT).show()); }
-
-    /** Astuce une seule fois par ouverture : maintiens le bouton pour tourner. */
-    private boolean ptzHintShown = false;
-    private void showPtzHintOnce() {
-        if (!ptzHintShown) {
-            ptzHintShown = true;
-            runOnUiThread(() -> Toast.makeText(this,
-                    "💡 Maintiens ◀▲▼▶ appuyé pour tourner la caméra", Toast.LENGTH_LONG).show());
+        } catch (Throwable t) {
+            Log.e(TAG, "startHwDec failed", t);
         }
+    }
+
+    @Override
+    public void onH264(String devId, int sit, byte[] buf, int len, int frameType, int param) {
+        if (devId == null || !devId.equalsIgnoreCase(uid)) return;
+        if (avcDec == null) startHwDec(devId, sit);
+        if (avcDec != null && buf != null && len > 0) {
+            byte[] copy = new byte[len];
+            System.arraycopy(buf, 0, copy, 0, len);
+            avcDec.putData(copy, frameType, len, param);
+        }
+    }
+
+    @Override
+    public void onMjpg(String devId, int sit, byte[] jpg, int len) {
+        // MJPEG non implémenté (affichage direct) — à venir
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        try {
+            if (device != null) {
+                IntegerBean ib = new IntegerBean();
+                ib.setValue(0);
+                com.ilnk.IlnkApiMgr.SynCmdSend(uid, device.getSit(), 1, 0, ib);
+            }
+        } catch (Throwable ignored) { }
+        videoStarted = false;
+        try { com.ilnk.IlnkApiMgr.DevDisconnect(uid); } catch (Throwable ignored) { }
     }
 
     @Override
     protected void onDestroy() {
-        SiteCommands.unregister(name, siteCmdHandler);
-        TalkPlayer.stop();
         super.onDestroy();
-        MotionRecorderService.suspendedUid = null; // le service reprend sa surveillance
-        if (videoListener != null) ZakiaApp.removeVideoListener(videoListener);
-        if (sessionListener != null) ZakiaApp.removeListener(sessionListener);
-        if (videoKeeper != null) videoKeeper.interrupt();
-        new Thread(() -> {
-            try {
-                if (videoStarted) {
-                    IntegerBean b = new IntegerBean();
-                    b.setValue(0);
-                    IlnkApiMgr.SynCmdSend(uid, sessionOf(), 1, 0, b); // arrêter le flux
-                    if (speakerOn) { IntegerBean s = new IntegerBean(); s.setValue(0); IlnkApiMgr.AsynCmdSend(uid, sessionOf(), 1, 2, s); }
-                    if (micOn) { IntegerBean m = new IntegerBean(); m.setValue(0); IlnkApiMgr.AsynCmdSend(uid, sessionOf(), 1, 3, m); }
-                    // désactiver la capacité audio de la session (comme YSxLite onPause)
-                    IntegerBean c = new IntegerBean(); c.setValue(0);
-                    IlnkApiMgr.AsynCmdSend(uid, sessionOf(), 1, 9, c);
-                }
-                synchronized (decHandle) {
-                    if (avcDec != null) { avcDec.StopDecoder(); avcDec = null; }
-                }
-            } catch (Throwable ignored) { }
-        }, "zakia-live-stop").start();
+        ZakiaApp.removeVideoListener(this);
+        avcDec = null;
     }
 }
