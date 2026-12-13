@@ -67,6 +67,7 @@ public class WifiCfgActivity extends AppCompatActivity {
     private boolean scanning = false;
     private boolean sending = false;
     private List<SdkBridge.Found> foundCameras = new ArrayList<>();
+    private List<WifiScanHelper.Net> scannedNets = new ArrayList<>();
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -111,6 +112,7 @@ public class WifiCfgActivity extends AppCompatActivity {
         findViewById(R.id.btn_search_camera).setOnClickListener(v -> searchCamera(1));
         findViewById(R.id.btn_detect_next).setOnClickListener(v -> validateCamera());
         findViewById(R.id.btn_scan_wifi).setOnClickListener(v -> scanHomeWifi());
+        findViewById(R.id.btn_router).setOnClickListener(v -> openRouterPage());
         btnSend.setOnClickListener(v -> sendConfig());
         findViewById(R.id.btn_save_name).setOnClickListener(v -> saveName());
         btnBack.setOnClickListener(v -> {
@@ -160,7 +162,7 @@ public class WifiCfgActivity extends AppCompatActivity {
             case STEP_ROUTER:
                 tvStep.setText("Étape 3 sur 4 — Wi-Fi de la maison");
                 tvTitle.setText("Choisis le Wi-Fi que la caméra doit utiliser");
-                tvHelp.setText("Sélectionne le réseau du routeur de la maison. La caméra va s'y connecter et redémarrer ; le téléphone peut rester sur le Wi-Fi de la caméra pendant l'envoi.");
+                tvHelp.setText("Prends le réseau 2,4 GHz du routeur (les caméras ne prennent pas le 5 GHz), en WPA/WPA2. La caméra va s'y connecter et redémarrer ; le téléphone peut rester sur le Wi-Fi de la caméra pendant l'envoi.");
                 scanHomeWifi();
                 break;
             case STEP_DONE:
@@ -330,6 +332,7 @@ public class WifiCfgActivity extends AppCompatActivity {
     }
 
     private void renderNetworks(List<WifiScanHelper.Net> nets) {
+        scannedNets = new ArrayList<>(nets);
         llNetworks.removeAllViews();
         String current = WifiScanHelper.currentSsid(this);
         boolean currentIsCamera = WifiScanHelper.looksLikeCameraHotspot(current);
@@ -337,13 +340,16 @@ public class WifiCfgActivity extends AppCompatActivity {
         for (WifiScanHelper.Net n : nets) {
             // on masque le Wi-Fi de la caméra sur lequel le téléphone est connecté
             if (currentIsCamera && n.ssid.equalsIgnoreCase(current)) continue;
-            boolean sel = n.ssid.equalsIgnoreCase(selectedRouterSsid);
+            boolean sel = n.ssid.equalsIgnoreCase(selectedRouterSsid) && !n.is5() && !n.wpa3;
             TextView row = new TextView(this);
             StringBuilder t = new StringBuilder();
             t.append(sel ? "✅ " : "📶 ").append(n.ssid);
             t.append("   ").append(n.bars());
             if (n.secured) t.append("  🔒");
+            if (!n.band().isEmpty()) t.append("  ").append(n.band());
             if (n.cameraLike) t.append("  (caméra)");
+            if (n.is5()) t.append("\n⚠️ 5 GHz : une caméra ne peut pas s'y connecter");
+            if (n.wpa3) t.append("\n⚠️ WPA3 : une caméra ne le prend pas (mets WPA2)");
             row.setText(t);
             row.setTextSize(14);
             row.setTextColor(getColorCompat(R.color.zakia_text));
@@ -354,6 +360,20 @@ public class WifiCfgActivity extends AppCompatActivity {
             lp.bottomMargin = dp(6);
             row.setLayoutParams(lp);
             row.setOnClickListener(v -> {
+                if (n.is5()) {
+                    showIncompatible("Wi-Fi 5 GHz incompatible",
+                            "La caméra ne peut pas se connecter au 5 GHz.\n\n"
+                            + "Si ton routeur affiche le même nom en « 2,4 GHz », choisis cette ligne.\n"
+                            + "Sinon, ouvre 192.168.100.1 et active le Wi-Fi 2,4 GHz.");
+                    return;
+                }
+                if (n.wpa3) {
+                    showIncompatible("WPA3 incompatible",
+                            "La caméra ne prend que le WPA/WPA2.\n\n"
+                            + "Ouvre 192.168.100.1 → Wi-Fi → sécurité → choisis WPA/WPA2 (pas WPA3), "
+                            + "puis actualise la liste ici.");
+                    return;
+                }
                 selectedRouterSsid = n.ssid;
                 selectedRouterSecured = n.secured;
                 etRouterSsid.setText(n.ssid);
@@ -378,6 +398,54 @@ public class WifiCfgActivity extends AppCompatActivity {
         }
     }
 
+    private void showIncompatible(String title, String message) {
+        new androidx.appcompat.app.AlertDialog.Builder(this)
+                .setTitle(title)
+                .setMessage(message)
+                .setPositiveButton("Compris", null)
+                .show();
+    }
+
+    /** Explique pourquoi le Wi-Fi choisi ne peut pas être utilisé par la caméra. */
+    private String incompatReason(String ssid) {
+        boolean has24 = false, has5 = false, hasWpa2 = false, hasWpa3 = false;
+        for (WifiScanHelper.Net n : scannedNets) {
+            if (!n.ssid.equalsIgnoreCase(ssid)) continue;
+            if (n.is24()) has24 = true;
+            if (n.is5()) has5 = true;
+            if (n.wpa3) hasWpa3 = true; else hasWpa2 = true;
+        }
+        if (has5 && !has24) {
+            return "Ce réseau n'est visible qu'en 5 GHz : une caméra ne peut pas s'y connecter.\n\n"
+                    + "Sur 192.168.100.1, active le Wi-Fi 2,4 GHz (ou choisis la ligne 2,4 GHz dans la liste).";
+        }
+        if (hasWpa3 && !hasWpa2) {
+            return "Ce réseau est en WPA3 : une caméra ne le prend pas.\n\n"
+                    + "Sur 192.168.100.1 → Wi-Fi → sécurité, choisis WPA/WPA2 (pas WPA3), puis réessaie.";
+        }
+        return null;
+    }
+
+    private void openRouterPage() {
+        String cur = WifiScanHelper.currentSsid(this);
+        if (cur.isEmpty() || WifiScanHelper.looksLikeCameraHotspot(cur)) {
+            new androidx.appcompat.app.AlertDialog.Builder(this)
+                    .setTitle("Connecte-toi au Wi-Fi du routeur")
+                    .setMessage("La page 192.168.100.1 n'est accessible que depuis le Wi-Fi de la maison.\n\n"
+                            + "Ouvre les réglages Wi-Fi, choisis le réseau du routeur (pas celui de la caméra), "
+                            + "puis reviens ici.")
+                    .setPositiveButton("Ouvrir les réglages Wi-Fi", (d, w) -> WifiScanHelper.openWifiSettings(this))
+                    .setNegativeButton("Annuler", null)
+                    .show();
+            return;
+        }
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse("http://192.168.100.1")));
+        } catch (Throwable t) {
+            toast("Ouvre Chrome et tape : 192.168.100.1");
+        }
+    }
+
     private void sendConfig() {
         if (sending) return;
         final String uid = selectedUid.isEmpty() ? uidFromManual() : selectedUid;
@@ -394,6 +462,11 @@ public class WifiCfgActivity extends AppCompatActivity {
         }
         if (selectedRouterSecured && pass.isEmpty()) {
             toast("Ce Wi-Fi est protégé : saisis son mot de passe.");
+            return;
+        }
+        String incompat = incompatReason(ssid);
+        if (incompat != null) {
+            showIncompatible("Wi-Fi incompatible avec la caméra", incompat);
             return;
         }
         selectedUid = uid.toUpperCase(Locale.ROOT);
@@ -485,7 +558,10 @@ public class WifiCfgActivity extends AppCompatActivity {
         tvDoneText.setText("✅ Configuration envoyée à la caméra" +
                 (ssid.isEmpty() ? "" : " pour le Wi-Fi « " + ssid + " »") +
                 ".\nElle redémarre et apparaîtra dans la liste après ~30 secondes.\n\n" +
-                "Donne-lui un nom simple : ce sera le dossier Nextcloud et le nom sur le site.");
+                "Donne-lui un nom simple : ce sera le dossier Nextcloud et le nom sur le site.\n\n" +
+                "⚠️ Si elle n'apparaît pas après 1 minute : vérifie sur 192.168.100.1 que le Wi-Fi "
+                + "2,4 GHz est actif et en WPA/WPA2 (pas WPA3). Si la caméra garde son ancien Wi-Fi, "
+                + "fais un reset usine (bouton Reset ~10 s) puis recommence l'assistant.");
     }
 
     private void saveName() {

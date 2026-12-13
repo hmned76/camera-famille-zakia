@@ -238,6 +238,20 @@
                     android:layout_height="wrap_content"
                     android:layout_marginTop="10dp"
                     android:text="📤 Envoyer la configuration à la caméra" />
+
+                <Button
+                    android:id="@+id/btn_router"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="🔧 Ouvrir la page du routeur 192.168.100.1" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:text="⚠️ Si la caméra ne rejoint pas le Wi-Fi, vérifie sur le routeur (192.168.100.1) :\n• Wi-Fi 2,4 GHz activé (pas seulement 5 GHz) — les caméras ne prennent pas le 5 GHz ;\n• sécurité WPA/WPA2, pas WPA3 ;\n• nom du Wi-Fi simple (sans accent), mot de passe correct ;\n• SSID visible (pas « réseau masqué ») ;\n• DHCP activé, pas de filtrage MAC ;\n• caméra à portée du routeur."
+                    android:textColor="@color/zakia_text_light"
+                    android:textSize="11sp" />
             </LinearLayout>
 
             <!-- ===== Étape 4 : nom de la caméra ===== -->

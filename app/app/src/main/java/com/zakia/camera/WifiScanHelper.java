@@ -40,13 +40,27 @@ public final class WifiScanHelper {
         public final int level;      // 0..4
         public final boolean secured;
         public final boolean cameraLike;
+        public final int frequency;  // MHz : 24xx = 2,4 GHz, 5xxx = 5 GHz
+        public final boolean wpa3;   // SAE / WPA3 : refusé par les caméras
 
-        Net(String ssid, int rssi, int level, boolean secured, boolean cameraLike) {
+        Net(String ssid, int rssi, int level, boolean secured, boolean cameraLike,
+            int frequency, boolean wpa3) {
             this.ssid = ssid;
             this.rssi = rssi;
             this.level = level;
             this.secured = secured;
             this.cameraLike = cameraLike;
+            this.frequency = frequency;
+            this.wpa3 = wpa3;
+        }
+
+        public boolean is24() { return frequency > 2000 && frequency < 2500; }
+        public boolean is5() { return frequency >= 5000; }
+
+        public String band() {
+            if (is24()) return "2,4 GHz";
+            if (is5()) return "5 GHz";
+            return "";
         }
 
         public String bars() {
@@ -200,27 +214,37 @@ public final class WifiScanHelper {
                     // laisser le scan se terminer (Android renvoie souvent le cache plus vite)
                     try { Thread.sleep(1600); } catch (InterruptedException ignored) { }
                     List<ScanResult> results = w.getScanResults();
+                    // Clé = SSID + bande : un même nom peut exister en 2,4 GHz ET en
+                    // 5 GHz. La caméra ne prend QUE le 2,4 GHz, il faut donc garder
+                    // les deux lignes et pouvoir choisir la bonne.
                     Map<String, Net> best = new LinkedHashMap<>();
                     if (results != null) {
                         for (ScanResult r : results) {
                             if (r == null || r.SSID == null) continue;
                             String ssid = r.SSID.trim();
                             if (ssid.isEmpty() || ssid.startsWith("<")) continue;
-                            boolean secured = r.capabilities != null
-                                    && (r.capabilities.contains("WPA") || r.capabilities.contains("WEP")
-                                    || r.capabilities.contains("EAP") || r.capabilities.contains("SAE"));
+                            String caps = r.capabilities == null ? "" : r.capabilities;
+                            boolean wpa3 = caps.contains("SAE") || caps.contains("WPA3")
+                                    || caps.contains("OWE");
+                            boolean secured = caps.contains("WPA") || caps.contains("WEP")
+                                    || caps.contains("EAP") || wpa3;
+                            int freq = r.frequency;
+                            int band = (freq > 2000 && freq < 2500) ? 24
+                                    : (freq >= 5000 ? 5 : 0);
                             Net net = new Net(ssid, r.level,
                                     WifiManager.calculateSignalLevel(r.level, 5), secured,
-                                    looksLikeCameraHotspot(ssid));
-                            Net old = best.get(ssid);
-                            if (old == null || net.rssi > old.rssi) best.put(ssid, net);
+                                    looksLikeCameraHotspot(ssid), freq, wpa3);
+                            String key = ssid + "|" + band;
+                            Net old = best.get(key);
+                            if (old == null || net.rssi > old.rssi) best.put(key, net);
                         }
                     }
                     out.addAll(best.values());
-                    // Réseaux caméra d'abord (utile sur l'écran « Wi-Fi caméra »),
+                    // Caméra d'abord, puis 2,4 GHz avant 5 GHz (incompatible caméra),
                     // puis par force du signal.
                     out.sort((a, b) -> {
                         if (a.cameraLike != b.cameraLike) return a.cameraLike ? -1 : 1;
+                        if (a.is24() != b.is24()) return a.is24() ? -1 : 1;
                         return Integer.compare(b.rssi, a.rssi);
                     });
                     if (out.isEmpty()) {
