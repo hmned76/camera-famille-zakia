@@ -271,22 +271,26 @@ if ($action === 'still') {
         readfile($f);
         exit;
     }
-    // Repli : dernière photo Nextcloud (live.jpg) si le téléphone pousse encore
+    // Repli : dernière photo poussée par le téléphone vers Nextcloud.
+    // « apercu.jpg » remplace « live.jpg » (cet ancien nom est resté verrouillé
+    // dans Nextcloud → HTTP 423). On garde live.jpg en dernier recours.
     if (!empty($NEXTCLOUD['pass'])) {
-        $url = $NEXTCLOUD['base'] . rawurlencode($cam) . '/live.jpg';
-        $ch = curl_init($url);
-        curl_setopt_array($ch, [
-            CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_USERPWD => $NEXTCLOUD['user'] . ':' . $NEXTCLOUD['pass'],
-            CURLOPT_TIMEOUT => 3,
-        ]);
-        $data = curl_exec($ch);
-        $code = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-        curl_close($ch);
-        if ($code === 200 && $data) {
-            header('Content-Type: image/jpeg');
-            header('Cache-Control: no-store');
-            echo $data; exit;
+        foreach (['apercu.jpg', 'apercu-accueil.jpg', 'live.jpg'] as $nom) {
+            $url = $NEXTCLOUD['base'] . rawurlencode($cam) . '/' . $nom;
+            $ch = curl_init($url);
+            curl_setopt_array($ch, [
+                CURLOPT_RETURNTRANSFER => true,
+                CURLOPT_USERPWD => $NEXTCLOUD['user'] . ':' . $NEXTCLOUD['pass'],
+                CURLOPT_TIMEOUT => 3,
+            ]);
+            $data = curl_exec($ch);
+            $code = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+            curl_close($ch);
+            if ($code === 200 && $data) {
+                header('Content-Type: image/jpeg');
+                header('Cache-Control: no-store');
+                echo $data; exit;
+            }
         }
     }
     live_svg("Aperçu indisponible — ouvre l'app pour l'activer");

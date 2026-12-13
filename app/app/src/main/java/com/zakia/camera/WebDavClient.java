@@ -37,6 +37,10 @@ public class WebDavClient {
     private static final MediaType XML = MediaType.parse("application/xml; charset=utf-8");
     private static final MediaType OCTET = MediaType.parse("application/octet-stream");
 
+    /** Dossiers déjà créés/vérifiés : évite un MKCOL inutile à chaque upload (économie batterie). */
+    private static final java.util.Set<String> KNOWN_FOLDERS =
+            java.util.Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<String, Boolean>());
+
     private static final OkHttpClient CLIENT = new OkHttpClient.Builder()
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(90, TimeUnit.SECONDS)
@@ -182,9 +186,11 @@ public class WebDavClient {
             for (String seg : relative.split("/")) {
                 if (seg.isEmpty()) continue;
                 path += "/" + seg;
+                String fullUrl = rootBase + path.substring(1) + "/";
+                if (KNOWN_FOLDERS.contains(fullUrl)) continue;
                 try {
                     Request req = new Request.Builder()
-                            .url(safeUrl(rootBase + path.substring(1) + "/"))
+                            .url(safeUrl(fullUrl))
                             .header("Authorization", auth(user, pass))
                             .method("MKCOL", RequestBody.create(new byte[0], null))
                             .build();
@@ -195,6 +201,7 @@ public class WebDavClient {
                             ok = false; message = "MKCOL " + path + " : HTTP " + code;
                             break;
                         }
+                        KNOWN_FOLDERS.add(fullUrl);
                     }
                 } catch (Exception ex) {
                     ok = false; message = "MKCOL " + path + " : " + ex.getMessage();

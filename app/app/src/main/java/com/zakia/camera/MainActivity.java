@@ -161,7 +161,7 @@ public class MainActivity extends AppCompatActivity {
                     try (java.io.FileOutputStream os = new java.io.FileOutputStream(tmp)) {
                         push.compress(android.graphics.Bitmap.CompressFormat.JPEG, 75, os);
                     }
-                    String remote = PlaybackActivity.safeFolderName(cam.name) + "/live.jpg";
+                    String remote = PlaybackActivity.safeFolderName(cam.name) + "/apercu-accueil.jpg";
                     new WebDavUploader(base, user, pass).upload(tmp, remote, null);
                 } catch (Throwable ignored) { }
             }, "zakia-livepush").start();

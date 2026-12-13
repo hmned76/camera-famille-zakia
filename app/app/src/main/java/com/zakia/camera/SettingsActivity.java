@@ -28,7 +28,9 @@ public class SettingsActivity extends AppCompatActivity {
         etUser = findViewById(R.id.et_nc_user);
         etPass = findViewById(R.id.et_nc_pass);
         tvResolved = findViewById(R.id.tv_nc_resolved);
-        etUrl.setText(store.ncUrl());
+        String urlEnregistree = store.ncUrl();
+        etUrl.setText(urlEnregistree == null || urlEnregistree.trim().isEmpty()
+                ? "192.168.100.199/nextcloud" : urlEnregistree);
         etUser.setText(store.ncUser());
         etPass.setText(store.ncPass());
         updatePreview();
@@ -87,34 +89,57 @@ public class SettingsActivity extends AppCompatActivity {
         tvResolved.setText("URL WebDAV : " + (base.isEmpty() ? "—" : base));
     }
 
-    /** Teste la connexion ; essaie l'URL saisie puis les variantes courantes (/nextcloud). */
+    /** Teste la connexion ; essaie plusieurs variantes et affiche un diagnostic clair. */
     private void test() {
-        save();
         String input = etUrl.getText().toString().trim();
+        if (input.isEmpty()) {
+            input = "192.168.100.199/nextcloud";
+            etUrl.setText(input);
+        }
+        save();
         String user = etUser.getText().toString().trim();
         String pass = etPass.getText().toString().trim();
 
+        if (user.isEmpty()) {
+            showResult(false, "Renseigne l'utilisateur Nextcloud (ex : serveur-mned).");
+            return;
+        }
+        if (pass.isEmpty()) {
+            showResult(false, "Renseigne le mot de passe d'application Nextcloud.\n"
+                    + "Nextcloud → Paramètres → Sécurité → Mots de passe des applications.");
+            return;
+        }
+
         java.util.List<String> candidates = new java.util.ArrayList<>();
         String b1 = WebDavClient.buildBase(input, user);
-        if (!b1.isEmpty()) candidates.add(b1);
+        addCandidate(candidates, b1);
         // variante Nextcloud dans un sous-dossier /nextcloud
         if (!input.contains("/remote.php") && !input.toLowerCase().contains("/nextcloud")) {
-            String withDir = WebDavClient.buildBase(input + "/nextcloud", user);
-            if (!withDir.equals(b1)) candidates.add(withDir);
+            addCandidate(candidates, WebDavClient.buildBase(input + "/nextcloud", user));
         }
-        // variante racine utilisateur (sans /Camera/)
-        String rootVar = b1.endsWith("/Camera/") ? b1.substring(0, b1.length() - "Camera/".length()) : null;
-        if (rootVar != null && !candidates.contains(rootVar)) candidates.add(rootVar);
-        if (candidates.isEmpty()) { toast("Renseigne l'adresse du serveur."); return; }
+        // variante en HTTPS (si le serveur possède un certificat)
+        if (input.startsWith("http://")) {
+            addCandidate(candidates, WebDavClient.buildBase("https://" + input.substring(7), user));
+        }
+        // variante racine utilisateur (sans /Camera/) : suffit à prouver la connexion
+        for (String c : new java.util.ArrayList<>(candidates)) {
+            if (c.endsWith("/Camera/")) {
+                addCandidate(candidates, c.substring(0, c.length() - "Camera/".length()));
+            }
+        }
+        if (candidates.isEmpty()) { showResult(false, "Renseigne l'adresse du serveur."); return; }
 
         toast("Test en cours...");
         tryNext(candidates, 0, user, pass, null);
     }
 
+    private static void addCandidate(java.util.List<String> list, String url) {
+        if (url != null && !url.isEmpty() && !list.contains(url)) list.add(url);
+    }
+
     private void tryNext(java.util.List<String> candidates, int i, String user, String pass, String lastError) {
         if (i >= candidates.size()) {
-            String detail = lastError == null ? "" : ("\nDétail : " + lastError);
-            toast("Connexion impossible." + detail + "\n\nVérifie : Wi-Fi/VPN vers .199, utilisateur et mot de passe d'application.");
+            showResult(false, friendly(lastError));
             return;
         }
         String base = candidates.get(i);
@@ -122,11 +147,59 @@ public class SettingsActivity extends AppCompatActivity {
             if (ok) {
                 store.setNcBase(base);
                 tvResolved.setText("✔ Connecté — URL WebDAV : " + base);
-                toast("Connexion Nextcloud OK — " + entries.size() + " fichier(s) dans le dossier.");
+                showResult(true, "Connexion Nextcloud OK !\n\nURL enregistrée :\n" + base
+                        + "\n\n" + entries.size() + " élément(s) dans le dossier.");
+            } else if (unreachable(message)) {
+                // Inutile d'essayer d'autres chemins : c'est le serveur qui ne répond pas.
+                showResult(false, friendly(message));
             } else {
                 tryNext(candidates, i + 1, user, pass, message);
             }
         }));
+    }
+
+    /** Vrai si l'erreur signifie « impossible de joindre le serveur » (pas un 401/404). */
+    private static boolean unreachable(String error) {
+        if (error == null) return false;
+        String e = error.toLowerCase();
+        if (e.contains("http 4")) return false;
+        return e.contains("unknownhost") || e.contains("connect") || e.contains("timeout")
+                || e.contains("network") || e.contains("unreachable");
+    }
+
+    /** Transforme l'erreur technique en conseil compréhensible. */
+    private String friendly(String error) {
+        if (error == null) return "Connexion impossible.";
+        String e = error.toLowerCase();
+        if (e.contains("unknownhost") || e.contains("connect") || e.contains("timeout")
+                || e.contains("network") || e.contains("unreachable")) {
+            return "Connexion impossible : le téléphone n'arrive pas à joindre le serveur.\n\n"
+                    + "• Connecte le téléphone au Wi-Fi de la maison (pas en 4G/5G).\n"
+                    + "• Adresse à essayer : 192.168.100.199/nextcloud\n\n"
+                    + "Détail : " + error;
+        }
+        if (e.contains("401")) {
+            return "Utilisateur ou mot de passe refusé.\n\n"
+                    + "• Utilisateur : serveur-mned\n"
+                    + "• Mot de passe : mot de passe d'application Nextcloud (pas celui du compte).\n\n"
+                    + "Détail : " + error;
+        }
+        if (e.contains("404")) {
+            return "Adresse introuvable.\n\n• Essaie : 192.168.100.199/nextcloud\n\n"
+                    + "Détail : " + error;
+        }
+        if (e.contains("423")) {
+            return "Fichier verrouillé dans Nextcloud. Réessaie dans une minute.\n\nDétail : " + error;
+        }
+        return "Connexion impossible.\n\nDétail : " + error;
+    }
+
+    private void showResult(boolean ok, String message) {
+        new AlertDialog.Builder(this)
+                .setTitle(ok ? "Nextcloud connecté" : "Connexion Nextcloud")
+                .setMessage(message)
+                .setPositiveButton("OK", null)
+                .show();
     }
 
     private void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_LONG).show(); }

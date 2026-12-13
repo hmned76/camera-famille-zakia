@@ -127,17 +127,22 @@ function liveimg(string $cam): void {
         exit;
     }
     // base se termine déjà par .../Camera/ → ne PAS la raccourcir (sinon 404 !)
-    $url = $NEXTCLOUD['base'] . rawurlencode($cam) . '/live.jpg';
-    $ch = curl_init($url);
-    curl_setopt_array($ch, [
-        CURLOPT_RETURNTRANSFER => true,
-        CURLOPT_USERPWD => $NEXTCLOUD['user'] . ':' . $NEXTCLOUD['pass'],
-        CURLOPT_TIMEOUT => 8,
-    ]);
-    $data = curl_exec($ch);
-    $code = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-    curl_close($ch);
-    if ($code === 200 && $data) {
+    // « apercu.jpg » remplace « live.jpg », resté verrouillé dans Nextcloud (HTTP 423).
+    $data = null;
+    foreach (['apercu.jpg', 'apercu-accueil.jpg', 'live.jpg'] as $nom) {
+        $url = $NEXTCLOUD['base'] . rawurlencode($cam) . '/' . $nom;
+        $ch = curl_init($url);
+        curl_setopt_array($ch, [
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_USERPWD => $NEXTCLOUD['user'] . ':' . $NEXTCLOUD['pass'],
+            CURLOPT_TIMEOUT => 8,
+        ]);
+        $out = curl_exec($ch);
+        $code = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        curl_close($ch);
+        if ($code === 200 && $out) { $data = $out; break; }
+    }
+    if ($data !== null) {
         header('Content-Type: image/jpeg');
         header('Cache-Control: no-cache');
         echo $data;
@@ -268,9 +273,9 @@ if ($authed) {
   </div>
 
   <div class="card">
-    <b>📲 Application Android (version 2.7 — plus légère en 4G/5G, lampe, position, micro)</b>
+    <b>📲 Application Android (version 2.8 — sauvegarde Nextcloud réparée, plus légère en 4G/5G)</b>
     <p class="muted" style="margin:8px 0">Nécessaire pour le direct sur ce site. Code de l'app : <b>zakia2026</b></p>
-    <a class="tag" href="apk/camera-zakia-v2.7.apk">⬇ Télécharger l'APK v2.7 (commandes site : lampe, position, micro)</a>
+    <a class="tag" href="apk/camera-zakia-v2.8.apk">⬇ Télécharger l'APK v2.8 (lampe, position, micro, sauvegarde)</a>
     <p class="muted" style="margin:8px 0;font-size:13px">Lampe : appui simple. Vision nuit (IR) : appui long sur le bouton lampe.</p>
   </div>
 

@@ -264,7 +264,7 @@ public class MotionRecorderService extends Service {
                     try (java.io.FileOutputStream os = new java.io.FileOutputStream(tmp)) {
                         os.write(push, 0, push.length);
                     }
-                    new WebDavUploader(base, user, pass).upload(tmp, safeName + "/live.jpg", (ok, msg) ->
+                    new WebDavUploader(base, user, pass).upload(tmp, safeName + "/apercu.jpg", (ok, msg) ->
                             Log.i(TAG, "live push " + safeName + " : " + (ok ? "OK" : "ÉCHEC " + msg)));
                 } catch (Throwable t) {
                     Log.w(TAG, "live push erreur : " + t);
