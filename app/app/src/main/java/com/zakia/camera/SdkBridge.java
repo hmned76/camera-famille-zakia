@@ -52,8 +52,15 @@ public class SdkBridge {
                     for (int i = 0; i < n && i < arr.length; i++) {
                         P2pNodeBase node = arr[i];
                         if (node == null) continue;
-                        String raw = node.getsID() == null ? "" : node.getsID().trim();
+                        String raw = node.getsID() == null ? "" : node.getsID().trim()
+                                .replace("\"", "");
                         String uid = IlnkUtils.formatP2pID(raw);
+                        // Les caméras Yoosee/Gwell « legacy » ont un ID 100 % numérique
+                        // (ex. 19596003) que formatP2pID refuse (il exige ≥ 9 caractères
+                        // avec des lettres). On garde alors l'ID brut, sinon la caméra
+                        // est découverte puis jetée → elle n'apparaît jamais dans l'app.
+                        if (uid == null || uid.trim().isEmpty()) uid = raw;
+                        uid = uid == null ? "" : uid.trim();
                         String ip = node.getsIP() == null ? "" : node.getsIP().trim();
                         String nm = node.getsName() == null ? "" : node.getsName().trim();
                         if (uid != null && !uid.isEmpty()) {

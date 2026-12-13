@@ -100,7 +100,16 @@ public final class StatusBridge {
                 // 1) enregistrer la caméra : le gestionnaire ouvre la session LUI-MÊME
                 //    (gDevlistAddDev → thSessionStartEx → DevConnect interne)
                 IlnkDevice dev = IlnkUtils.buildDevice(uid, uid, IlnkConstant.DEFAULT_DEV_PWD);
-                if (dev == null) { finalStatus = -997; return; }
+                if (dev == null) {
+                    // ID numérique legacy (Yoosee/Gwell, ex. 19596003) : buildDevice
+                    // passe par formatP2pID qui le refuse. On construit l'appareil
+                    // à la main pour que le gestionnaire tente quand même la session.
+                    dev = new IlnkDevice();
+                    dev.setDevId(uid);
+                    dev.setDevName(uid);
+                    dev.setUser(IlnkConstant.DEFAULT_DEV_USR);
+                    dev.setPwd(IlnkConstant.DEFAULT_DEV_PWD);
+                }
                 dev.setAutoConn(5);
                 if (!ZakiaApp.nodesMgr.gDevlistAddDev(dev)) {
                     IlnkDevice existingDev = ZakiaApp.nodesMgr.gDeviceGet(0, uid, 0);
