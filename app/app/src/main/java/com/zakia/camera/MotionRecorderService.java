@@ -96,7 +96,7 @@ public class MotionRecorderService extends Service {
     private void startWatching() {
         // une surveillance par caméra P2P connue
         for (CameraStore.Cam c : store.list()) {
-            if (c.uid.startsWith("LAN-") || c.uid.startsWith("ONVIF-")) continue;
+            if (!CameraStore.isP2pUid(c.uid)) continue;
             watches.putIfAbsent(c.uid.toUpperCase(), new Watch(c.uid, c.name));
         }
         Log.i(TAG, "Surveillance de " + watches.size() + " caméra(s)");

@@ -89,7 +89,7 @@ public class MainActivity extends AppCompatActivity {
     private void startThumbnails() {
         // 1) charger les dernières images connues depuis le cache
         for (CameraStore.Cam c : store.list()) {
-            if (c.uid.startsWith("LAN-") || c.uid.startsWith("ONVIF-")) continue;
+            if (!CameraStore.isP2pUid(c.uid)) continue;
             try {
                 File f = thumbFile(c.uid);
                 if (f.exists()) {
@@ -176,7 +176,7 @@ public class MainActivity extends AppCompatActivity {
         streamsRequested = true;
         new Thread(() -> {
             for (CameraStore.Cam c : store.list()) {
-                if (c.uid.startsWith("LAN-") || c.uid.startsWith("ONVIF-")) continue;
+                if (!CameraStore.isP2pUid(c.uid)) continue;
                 if (store.isOnline(c.uid)) { // session établie → ouvrir le flux
                     try {
                         int sit = StatusBridge.sessionFor(c.uid);
@@ -314,7 +314,7 @@ public class MainActivity extends AppCompatActivity {
         // 1) vérification P2P de TOUTES les caméras immédiatement (mécanique YSxLite :
         //    DevQuery au serveur P2P) — indépendant de la découverte LAN
         for (CameraStore.Cam c : store.list()) {
-            if (c.uid.startsWith("LAN-") || c.uid.startsWith("ONVIF-")) continue; // pas des UID P2P
+            if (!CameraStore.isP2pUid(c.uid)) continue; // pas des UID P2P
             if (store.isOnline(c.uid)) continue; // déjà verte : ne pas re-sonder
             StatusBridge.check(c.uid, (uid, online, status) -> runOnUiThread(() -> {
                 Log.d("MainActivity", "status " + uid + " online=" + online + " code=" + status);
@@ -346,12 +346,15 @@ public class MainActivity extends AppCompatActivity {
     private void seedDefaultCameras() {
         // Nettoyage : faux positifs ajoutés par les premiers tests
         // (PC serveur .199, Pi-hole .237, téléphone .29 — aucun n'est une caméra)
-        for (String junk : new String[]{"LAN-192.168.100.29", "LAN-192.168.100.199", "LAN-192.168.100.237"})
+        // + ancienne caméra fantôme « XXX421749RLRKP » : l'app la cherchait en
+        // boucle et perturbait les deux vraies caméras (impression de conflit).
+        for (String junk : new String[]{"LAN-192.168.100.29", "LAN-192.168.100.199",
+                "LAN-192.168.100.237", "XXX421749RLRKP"})
             store.remove(junk);
         if (!store.list().isEmpty()) return;
-        store.add("PTZD157159LZYDD", "Caméra 1");
-        store.add("PTZD156189HOKOU", "Caméra 2");
-        store.add("XXX421749RLRKP", "Caméra 3 (historique)");
+        // Noms alignés sur les dossiers Nextcloud (sauvegarde + site).
+        store.add("PTZD156189HOKOU", "cuisine");
+        store.add("PTZD157159LZYDD", "salle  TV");
     }
 
     private void showAddDialog() {

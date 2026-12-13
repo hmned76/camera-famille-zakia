@@ -17,6 +17,15 @@ public class CameraStore {
         public Cam(String uid, String name) { this.uid = uid; this.name = name; }
     }
 
+    /** Vrai UID de caméra P2P : exclut les entrées LAN/ONVIF et la caméra
+     *  fantôme « XXX… » qui faisait tourner l'app dans le vide. */
+    public static boolean isP2pUid(String uid) {
+        if (uid == null) return false;
+        String u = uid.trim().toUpperCase(java.util.Locale.ROOT);
+        return !u.isEmpty() && !u.startsWith("LAN-")
+                && !u.startsWith("ONVIF-") && !u.startsWith("XXX");
+    }
+
     private static final String PREFS = "zakia_cameras";
     private static final String KEY_CAMS = "cams";
     private static final String KEY_NC_URL = "nc_url";     // ex: https://192.168.100.199/remote.php/dav/files/USER
