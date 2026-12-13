@@ -349,6 +349,22 @@ public class MainActivity extends AppCompatActivity {
         if (tvCount != null) tvCount.setText("Caméras : " + n);
     }
 
+    /** Libellé lisible du dernier code d'état P2P (pour diagnostiquer une caméra rouge). */
+    static String statusLabel(int code) {
+        switch (code) {
+            case 3: return "ID incompatible";
+            case 4: return "hors ligne";
+            case 7: return "délai dépassé";
+            case 11: return "mot de passe refusé";
+            case 16: return "non connecté";
+            case 25: return "mot de passe à sécuriser";
+            case -997: return "UID vide";
+            case -998: return "SDK non prêt";
+            case -999: return null;
+            default: return code > 0 ? "état " + code : null;
+        }
+    }
+
     /** Caméras déjà connues (récupérées de l'historique YSxLite du téléphone). */
     private void seedDefaultCameras() {
         // Nettoyage : faux positifs ajoutés par les premiers tests
@@ -423,8 +439,14 @@ public class MainActivity extends AppCompatActivity {
         @Override public void onBindViewHolder(@NonNull CamHolder h, int pos) {
             CameraStore.Cam c = cams.get(pos);
             h.name.setText(c.name);
-            h.uid.setText(c.uid);
-            h.led.setBackgroundResource(store.isOnline(c.uid) ? R.drawable.led_green : R.drawable.led_red);
+            boolean online = store.isOnline(c.uid);
+            if (!online && CameraStore.isP2pUid(c.uid)) {
+                String lab = statusLabel(StatusBridge.lastStatus(c.uid));
+                h.uid.setText(lab == null ? c.uid : c.uid + " · " + lab);
+            } else {
+                h.uid.setText(c.uid);
+            }
+            h.led.setBackgroundResource(online ? R.drawable.led_green : R.drawable.led_red);
             // dernière image de la caméra (vignette de l'accueil)
             android.graphics.Bitmap t = thumbs.get(c.uid.toUpperCase());
             if (t != null) {
