@@ -23,6 +23,8 @@ public class LockActivity extends AppCompatActivity {
 
         EditText etCode = findViewById(R.id.et_code);
         TextView tvError = findViewById(R.id.tv_lock_error);
+        TextView tvVersion = findViewById(R.id.tv_lock_version);
+        if (tvVersion != null) tvVersion.setText("Version " + ZakiaApp.appVersion());
 
         findViewById(R.id.btn_unlock).setOnClickListener(v -> {
             String code = etCode.getText().toString().trim();

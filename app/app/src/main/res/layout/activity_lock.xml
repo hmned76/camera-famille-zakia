@@ -57,4 +57,12 @@
         android:gravity="center"
         android:textSize="13sp" />
 
+    <TextView
+        android:id="@+id/tv_lock_version"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="16dp"
+        android:textColor="#9FA8DA"
+        android:textSize="12sp" />
+
 </LinearLayout>

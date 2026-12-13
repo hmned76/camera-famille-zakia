@@ -54,6 +54,8 @@ public class MotionRecorderService extends Service {
         volatile int muteCycles = 0; // cycles du watchdog sans nouvelle trame
         volatile boolean initialized = false;
         volatile long lastLivePush = 0;
+        volatile long lastReconnectAt = 0; // anti surchauffe : pas de reconnexion complète en boucle
+        volatile long lastRecheckAt = 0;   // idem pour le watchdog interne
         volatile SiteCommands.Handler siteHandler;
         Watch(String uid, String name) { this.uid = uid; this.name = name; }
     }
@@ -104,16 +106,26 @@ public class MotionRecorderService extends Service {
         for (final Watch w : watches.values()) {
             w.siteHandler = new SiteCommands.Handler() {
                 @Override public void onCommand(String cam, String cmd) {
-                    // Le site a vu l'image se figer : on reconnecte tout de suite
-                    // la session P2P (plus fiable que d'attendre le watchdog).
+                    // Le site a vu l'image se figer : on réagit tout de suite, mais
+                    // SANS refaire une reconnexion complète en boucle (surchauffe).
                     if ("reconnect".equals(cmd)) {
-                        Log.w(TAG, "Site : image figée, reconnexion P2P de « " + w.name + " »");
-                        w.initialized = false;
-                        w.streamSit = -1;
-                        w.muteCycles = 0;
-                        StatusBridge.recheck(w.uid, (uid, online, code) -> {
-                            if (online && !uid.equalsIgnoreCase(suspendedUid)) startStream(w);
-                        });
+                        long now = System.currentTimeMillis();
+                        long since = now - w.lastReconnectAt;
+                        w.lastReconnectAt = now;
+                        RelayPusher.forceWanted(); // le site regarde : pousse les images dès que possible
+                        if (since >= 45000) {
+                            Log.w(TAG, "Site : image figée → reconnexion P2P de « " + w.name + " »");
+                            w.initialized = false;
+                            w.streamSit = -1;
+                            w.muteCycles = 0;
+                            StatusBridge.recheck(w.uid, (uid, online, code) -> {
+                                if (online && !uid.equalsIgnoreCase(suspendedUid)) startStream(w);
+                            });
+                        } else {
+                            // tentative légère : commande vidéo seule (pas d'init complète)
+                            Log.w(TAG, "Site : image figée → relance vidéo de « " + w.name + " »");
+                            startStream(w);
+                        }
                         return;
                     }
                     int sit = w.streamSit >= 0 ? w.streamSit : StatusBridge.sessionFor(w.uid);
@@ -170,12 +182,21 @@ public class MotionRecorderService extends Service {
                             startStream(w);
                         } else {
                             w.muteCycles = 0;
-                            Log.w(TAG, "Toujours muet pour « " + w.name + " » → RECONNEXION P2P");
-                            w.initialized = false; // nouvelle session = init complète
-                            w.streamSit = -1;
-                            StatusBridge.recheck(w.uid, (uid, online, code) -> {
-                                if (online && !uid.equalsIgnoreCase(suspendedUid)) startStream(w);
-                            });
+                            long nowMs = System.currentTimeMillis();
+                            if (nowMs - w.lastRecheckAt < 60000) {
+                                // pas plus d'une reconnexion complète par minute
+                                // (sinon le téléphone chauffe à refaire des sessions P2P en boucle)
+                                Log.w(TAG, "Toujours muet pour « " + w.name + " » → relance vidéo (reconnexion limitée)");
+                                startStream(w);
+                            } else {
+                                w.lastRecheckAt = nowMs;
+                                Log.w(TAG, "Toujours muet pour « " + w.name + " » → RECONNEXION P2P");
+                                w.initialized = false; // nouvelle session = init complète
+                                w.streamSit = -1;
+                                StatusBridge.recheck(w.uid, (uid, online, code) -> {
+                                    if (online && !uid.equalsIgnoreCase(suspendedUid)) startStream(w);
+                                });
+                            }
                         }
                     } else {
                         w.muteCycles = 0;
@@ -349,7 +370,7 @@ public class MotionRecorderService extends Service {
         Notification.Builder b = (Build.VERSION.SDK_INT >= 26)
                 ? new Notification.Builder(this, chId)
                 : new Notification.Builder(this);
-        return b.setContentTitle("Camera Famille Zakia")
+        return b.setContentTitle("Camera Famille Zakia — v" + ZakiaApp.appVersion())
                 .setContentText(text)
                 .setSmallIcon(android.R.drawable.ic_menu_camera)
                 .setOngoing(true)

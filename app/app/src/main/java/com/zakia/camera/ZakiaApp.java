@@ -30,6 +30,13 @@ public class ZakiaApp extends Application {
     /** Contexte application accessible partout (multicast lock, etc.). */
     public static ZakiaApp getAppContext() { return instance; }
 
+    /** Version de l'app (ex. « 2.7-cool ») — affichée à l'écran et dans la notification. */
+    public static String appVersion() {
+        try {
+            return instance.getPackageManager().getPackageInfo(instance.getPackageName(), 0).versionName;
+        } catch (Throwable t) { return "?"; }
+    }
+
     public static boolean isSdkReady() { return sdkReady; }
 
     /** Écouteur d'événements bruts du SDK (alarmes/mouvement etc.). */

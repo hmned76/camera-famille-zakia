@@ -45,7 +45,7 @@ public final class RelayPusher {
     // Clé partagée avec web/config.local.php ($RELAY_KEY) — injectée au build
     private static final String KEY = "12cc9cfff7e3b8fe4ef849af07e6e477";
     /** Version de l'app, visible dans les journaux du serveur (diagnostic). */
-    public static final String APP_VER = "2.6";
+    public static final String APP_VER = "2.7";
 
     private static final MediaType JPEG = MediaType.parse("image/jpeg");
     private static final long MIN_INTERVAL_WIFI_MS = 350;  // ~3 images/s sur Wi‑Fi
@@ -65,6 +65,8 @@ public final class RelayPusher {
     /** true si un viewer regarde le site (le serveur nous le dit). */
     private static volatile boolean wanted = false;
     private static volatile boolean pollerStarted = false;
+    /** Dernier instant où quelqu'un regardait (pour relâcher la cadence si inactif). */
+    private static volatile long lastActiveMs = 0;
 
     private static final OkHttpClient CLIENT;
 
@@ -119,14 +121,32 @@ public final class RelayPusher {
         return onWifi ? MIN_INTERVAL_WIFI_MS : MIN_INTERVAL_MOBILE_MS;
     }
 
+    /**
+     * Le site signale qu'il regarde (commande « reconnect ») : on pousse les
+     * images dès maintenant, sans attendre le prochain cycle « need ».
+     * Le poller corrigera tout seul à la prochaine réponse du serveur.
+     */
+    public static void forceWanted() {
+        wanted = true;
+        lastActiveMs = System.currentTimeMillis();
+    }
+
     /** Fréquence de « quelqu'un regarde ? » : plus réactif en 4G/5G. */
     private static long needIntervalMs() {
-        return onWifi ? 1000 : 1500;
+        // Réactif quand quelqu'un regarde (ou vient de regarder) ; sinon on
+        // relâche la cadence pour économiser batterie/chauffe en 4G/5G.
+        if (wanted || System.currentTimeMillis() - lastActiveMs < 120000) {
+            return onWifi ? 1000 : 1500;
+        }
+        return onWifi ? 2000 : 3000;
     }
 
     /** Fréquence de récupération des commandes du site (lampe, position…). */
     private static long commandsIntervalMs() {
-        return onWifi ? 1000 : 900;
+        if (wanted || System.currentTimeMillis() - lastActiveMs < 120000) {
+            return onWifi ? 1000 : 900;
+        }
+        return onWifi ? 1200 : 1500;
     }
 
     private static List<String> bases() {
@@ -157,6 +177,7 @@ public final class RelayPusher {
                             String body = resp.body() != null ? resp.body().string() : "";
                             activeBase = base;
                             wanted = "1".equals(body.trim());
+                            if (wanted) lastActiveMs = System.currentTimeMillis();
                             ok = true;
                             break;
                         }

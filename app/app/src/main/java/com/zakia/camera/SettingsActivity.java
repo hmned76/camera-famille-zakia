@@ -33,6 +33,9 @@ public class SettingsActivity extends AppCompatActivity {
         etPass.setText(store.ncPass());
         updatePreview();
 
+        android.widget.TextView tvVersion = findViewById(R.id.tv_settings_version);
+        if (tvVersion != null) tvVersion.setText("Camera Famille Zakia — version " + ZakiaApp.appVersion());
+
         findViewById(R.id.btn_save).setOnClickListener(v -> {
             save();
             new AlertDialog.Builder(this).setMessage("Réglages enregistrés").setPositiveButton("OK", null).show();
