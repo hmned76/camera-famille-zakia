@@ -260,6 +260,9 @@ public class MainActivity extends AppCompatActivity {
         SdkBridge.searchLan(found -> runOnUiThread(() -> {
             boolean added = false;
             for (SdkBridge.Found f : found) {
+                // Ne pas ajouter les caméras YooSee/Gwell (UID numérique) :
+                // notre SDK ilnk ne peut pas les connecter.
+                if (f.uid.matches("\\d+")) continue;
                 boolean exists = false;
                 for (CameraStore.Cam c : store.list())
                     if (c.uid.equalsIgnoreCase(f.uid)) { exists = true; break; }
@@ -275,24 +278,25 @@ public class MainActivity extends AppCompatActivity {
             }
         }));
         // 2) caméras ONVIF branchées sur le routeur
-        OnvifDiscovery.discover(found -> runOnUiThread(() -> {
-            boolean added = false;
-            for (OnvifDiscovery.Found f : found) {
-                String uid = "ONVIF-" + f.ip;
-                boolean exists = false;
-                for (CameraStore.Cam c : store.list())
-                    if (c.uid.equalsIgnoreCase(uid)) { exists = true; break; }
-                if (!exists) {
-                    store.add(uid, "Caméra ONVIF " + f.ip);
-                    added = true;
-                }
-                store.setOnline(uid, true);
-            }
-            if (added) {
-                adapter.reload();
-                android.widget.Toast.makeText(this, "Caméra ONVIF détectée sur le routeur", android.widget.Toast.LENGTH_SHORT).show();
-            }
-        }));
+        // Désactivé pour éviter d'ajouter des caméras non compatibles (YooSee).
+        // OnvifDiscovery.discover(found -> runOnUiThread(() -> {
+        //     boolean added = false;
+        //     for (OnvifDiscovery.Found f : found) {
+        //         String uid = "ONVIF-" + f.ip;
+        //         boolean exists = false;
+        //         for (CameraStore.Cam c : store.list())
+        //             if (c.uid.equalsIgnoreCase(uid)) { exists = true; break; }
+        //         if (!exists) {
+        //             store.add(uid, "Caméra ONVIF " + f.ip);
+        //             added = true;
+        //         }
+        //         store.setOnline(uid, true);
+        //     }
+        //     if (added) {
+        //         adapter.reload();
+        //         android.widget.Toast.makeText(this, "Caméra ONVIF détectée sur le routeur", android.widget.Toast.LENGTH_SHORT).show();
+        //     }
+        // }));
         // 3) n'importe quelle caméra reliée au routeur maison (192.168.100.x),
         //    même si elle ne répond ni au P2P ni à l'ONVIF multicast
         LanScanner.scan(found -> runOnUiThread(() -> {

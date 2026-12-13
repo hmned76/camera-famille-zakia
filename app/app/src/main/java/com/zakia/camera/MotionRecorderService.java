@@ -57,6 +57,8 @@ public class MotionRecorderService extends Service {
         volatile long lastReconnectAt = 0; // anti surchauffe : pas de reconnexion complète en boucle
         volatile long lastRecheckAt = 0;   // idem pour le watchdog interne
         volatile SiteCommands.Handler siteHandler;
+        volatile com.ilnk.utils.AvcDecoder avcDec;
+        volatile boolean decoderReady = false;
         Watch(String uid, String name) { this.uid = uid; this.name = name; }
     }
 
@@ -148,14 +150,19 @@ public class MotionRecorderService extends Service {
             });
         }
 
-        // écoute des trames MJPEG de toutes les caméras
+        // écoute des trames H264 ET MJPEG de toutes les caméras
         listener = new ZakiaApp.SdkVideoListener() {
-            @Override public void onH264(String devId, int sit, byte[] buf, int len, int frameType, int param) { }
+            @Override public void onH264(String devId, int sit, byte[] buf, int len, int frameType, int param) {
+                Watch w = watches.get(devId.toUpperCase());
+                if (w == null || buf == null || len <= 0) return;
+                if (sit >= 0) w.streamSit = sit;
+                handleH264Frame(w, buf, len);
+            }
 
             @Override public void onMjpg(String devId, int sit, byte[] jpg, int len) {
                 Watch w = watches.get(devId.toUpperCase());
                 if (w == null || jpg == null || len <= 0) return;
-                if (sit >= 0) w.streamSit = sit; // LE sit de la session vidéo réelle
+                if (sit >= 0) w.streamSit = sit;
                 handleFrame(w, jpg, len);
             }
         };
@@ -273,7 +280,7 @@ public class MotionRecorderService extends Service {
         }
 
         // image réduite en gris pour la détection
-        int[] gray = decodeGray(jpg, len);
+        int[] gray = decodeGrayJpeg(jpg, len);
         if (gray == null) return;
         boolean motion = w.detector.feed(gray);
         if (w.frames % 30 == 0) {
@@ -300,15 +307,120 @@ public class MotionRecorderService extends Service {
         }
     }
 
-    /** Décode le JPEG en grille de gris 32x24 pour la détection.
-     *  NE JAMAIS supposer la taille du décodage : on met toujours à l'échelle. */
-    private static int[] decodeGray(byte[] jpg, int len) {
+    /** Traite une trame H264 : décode en YUV, détection mouvement, enregistrement. */
+    private void handleH264Frame(Watch w, byte[] h264, int len) {
+        // initialiser le décodeur si nécessaire
+        if (w.avcDec == null) {
+            try {
+                if (com.ilnk.utils.IlnkUtils.IsSupportAvcCodec()) {
+                    w.avcDec = new com.ilnk.utils.AvcDecoder(w.uid, 0, 0, 0);
+                    w.avcDec.setCallback(new com.ilnk.utils.AvcDecoder.ICallBack() {
+                        @Override public void onDecFrame(String s, int sit, int stream, byte[] yuv, int w2, int h2) { }
+                        @Override public void onDecFrame(String s, int sit, int stream, byte[] yuv, int w2, int h2, int srcSize, int srcPts) {
+                            if (yuv == null || w2 <= 0 || h2 <= 0) return;
+                            Watch watch = watches.get(s.toUpperCase());
+                            if (watch == null) return;
+                            processYuvFrame(watch, yuv, w2, h2);
+                        }
+                    });
+                    w.decoderReady = true;
+                    Log.i(TAG, "Décodeur H264 prêt pour " + w.name);
+                }
+            } catch (Throwable t) {
+                Log.e(TAG, "Init décodeur H264 " + w.name, t);
+            }
+        }
+        if (w.avcDec != null) {
+            try {
+                w.avcDec.putData(h264, 0, len, 0);
+            } catch (Throwable t) {
+                Log.w(TAG, "putData H264 " + w.name + " : " + t);
+            }
+        }
+        // relais + compteur (comme handleFrame)
+        w.frames++;
+        RelayPusher.push(w.name, h264, len);
+    }
+
+    /** Traite une trame YUV décodée : détection mouvement + enregistrement. */
+    private void processYuvFrame(Watch w, byte[] yuv, int w2, int h2) {
+        // relais live toutes les 30 s
+        long now = System.currentTimeMillis();
+        if (now - w.lastLivePush > 30000) {
+            w.lastLivePush = now;
+            // convertir YUV → JPEG pour le push live
+            try {
+                android.graphics.YuvImage yuvImg = new android.graphics.YuvImage(
+                        yuv, android.graphics.ImageFormat.NV21, w2, h2, null);
+                java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+                yuvImg.compressToJpeg(new android.graphics.Rect(0, 0, w2, h2), 70, bos);
+                final byte[] jpeg = bos.toByteArray();
+                final String safeName = PlaybackActivity.safeFolderName(w.name);
+                new Thread(() -> {
+                    try {
+                        String base = store.ncBase();
+                        String user = store.ncUser(), pass = store.ncPass();
+                        if (base == null || base.isEmpty()) base = WebDavClient.buildBase(store.ncUrl(), user);
+                        if (base.isEmpty() || pass.isEmpty()) return;
+                        File tmp = new File(getCacheDir(), "live_" + w.uid.replaceAll("[^A-Za-z0-9]", "") + ".jpg");
+                        try (java.io.FileOutputStream os = new java.io.FileOutputStream(tmp)) { os.write(jpeg); }
+                        new WebDavUploader(base, user, pass).upload(tmp, safeName + "/apercu.jpg", (ok, msg) -> { });
+                    } catch (Throwable ignored) { }
+                }, "motion-livepush-" + w.uid).start();
+            } catch (Throwable ignored) { }
+        }
+
+        // détection à ~3 fps max
+        w.frames++;
+        if (w.frames % 3 != 0) return;
+
+        // convertir YUV → gris (juste le plan Y, redimensionné pour le détecteur)
+        int[] gray = new int[MotionDetector.W_FIX * MotionDetector.H_FIX];
+        for (int y = 0; y < MotionDetector.H_FIX; y++) {
+            for (int x = 0; x < MotionDetector.W_FIX; x++) {
+                int srcX = x * w2 / MotionDetector.W_FIX;
+                int srcY = y * h2 / MotionDetector.H_FIX;
+                gray[y * MotionDetector.W_FIX + x] = yuv[srcY * w2 + srcX] & 0xFF;
+            }
+        }
+        boolean motion = w.detector.feed(gray);
+        if (w.frames % 30 == 0) {
+            Log.d(TAG, "« " + w.name + " » score mouvement=" + w.detector.getLastScore());
+        }
+
+        if (motion && !w.recording && now - w.lastClipEnd > COOLDOWN_MS) {
+            w.recording = true;
+            w.recordStart = now;
+            w.clipFrames.clear();
+            Log.i(TAG, "MOUVEMENT détecté sur « " + w.name + " » → enregistrement");
+        }
+
+        if (w.recording) {
+            // convertir YUV → JPEG et stocker
+            try {
+                android.graphics.YuvImage yuvImg = new android.graphics.YuvImage(
+                        yuv, android.graphics.ImageFormat.NV21, w2, h2, null);
+                java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+                yuvImg.compressToJpeg(new android.graphics.Rect(0, 0, w2, h2), 70, bos);
+                synchronized (w.clipFrames) { w.clipFrames.add(bos.toByteArray()); }
+            } catch (Throwable ignored) { }
+            if (now - w.recordStart >= CLIP_MS) {
+                w.recording = false;
+                w.lastClipEnd = now;
+                w.detector.reset();
+                saveAndUpload(w);
+            }
+        }
+    }
+
+    /** Décode un JPEG en grille de gris pour la détection mouvement. */
+    private static int[] decodeGrayJpeg(byte[] jpg, int len) {
         try {
-            BitmapFactory.Options o = new BitmapFactory.Options();
-            o.inSampleSize = 16; // décodage rapide ~40x30 (taille non garantie)
-            Bitmap b = BitmapFactory.decodeByteArray(jpg, 0, len, o);
+            android.graphics.BitmapFactory.Options o = new android.graphics.BitmapFactory.Options();
+            o.inSampleSize = 16;
+            android.graphics.Bitmap b = android.graphics.BitmapFactory.decodeByteArray(jpg, 0, len, o);
             if (b == null) return null;
-            Bitmap small = Bitmap.createScaledBitmap(b, MotionDetector.W_FIX, MotionDetector.H_FIX, true);
+            android.graphics.Bitmap small = android.graphics.Bitmap.createScaledBitmap(b, MotionDetector.W_FIX, MotionDetector.H_FIX, true);
             if (small == null) { b.recycle(); return null; }
             int[] px = new int[small.getWidth() * small.getHeight()];
             small.getPixels(px, 0, small.getWidth(), 0, 0, small.getWidth(), small.getHeight());
