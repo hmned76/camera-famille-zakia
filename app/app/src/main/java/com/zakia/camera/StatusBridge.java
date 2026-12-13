@@ -19,6 +19,15 @@ public final class StatusBridge {
 
     private StatusBridge() { }
 
+    /** Mot de passe P2P : les caméras Yoosee/Gwell « legacy » (ID 100 % numérique,
+     *  ex. 19596003) utilisent « 123 » par défaut, pas « admin ». */
+    private static String pwdFor(String uid) {
+        try {
+            if (IlnkUtils.formatP2pID(uid) == null) return "123";
+        } catch (Throwable ignored) { }
+        return IlnkConstant.DEFAULT_DEV_PWD;
+    }
+
     public interface CheckCallback { void onDone(String uid, boolean online, int status); }
 
     /** Appelé par le callback natif. On mémorise le statut ET le numéro de session.
@@ -68,7 +77,7 @@ public final class StatusBridge {
                 if (d != null) {
                     d.setStatus(-1);        // forcer le gestionnaire à reconnecter
                     d.setSit(-1);
-                    d.setPwd(IlnkConstant.DEFAULT_DEV_PWD);
+                    d.setPwd(pwdFor(uid));
                     d.setAutoConn(5);
                     ZakiaApp.nodesMgr.gDevListUpdateOne(d);
                 }
@@ -99,7 +108,7 @@ public final class StatusBridge {
 
                 // 1) enregistrer la caméra : le gestionnaire ouvre la session LUI-MÊME
                 //    (gDevlistAddDev → thSessionStartEx → DevConnect interne)
-                IlnkDevice dev = IlnkUtils.buildDevice(uid, uid, IlnkConstant.DEFAULT_DEV_PWD);
+                IlnkDevice dev = IlnkUtils.buildDevice(uid, uid, pwdFor(uid));
                 if (dev == null) {
                     // ID numérique legacy (Yoosee/Gwell, ex. 19596003) : buildDevice
                     // passe par formatP2pID qui le refuse. On construit l'appareil
@@ -108,13 +117,13 @@ public final class StatusBridge {
                     dev.setDevId(uid);
                     dev.setDevName(uid);
                     dev.setUser(IlnkConstant.DEFAULT_DEV_USR);
-                    dev.setPwd(IlnkConstant.DEFAULT_DEV_PWD);
+                    dev.setPwd(pwdFor(uid));
                 }
                 dev.setAutoConn(5);
                 if (!ZakiaApp.nodesMgr.gDevlistAddDev(dev)) {
                     IlnkDevice existingDev = ZakiaApp.nodesMgr.gDeviceGet(0, uid, 0);
                     if (existingDev != null) {
-                        existingDev.setPwd(IlnkConstant.DEFAULT_DEV_PWD);
+                        existingDev.setPwd(pwdFor(uid));
                         existingDev.setAutoConn(5);
                         ZakiaApp.nodesMgr.gDevListUpdateOne(existingDev);
                     }
