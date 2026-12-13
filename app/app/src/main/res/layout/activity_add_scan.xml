@@ -3,39 +3,151 @@
     android:orientation="vertical"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:padding="16dp">
+    android:background="@color/zakia_bg">
 
-    <TextView
-        android:id="@+id/tv_status"
+    <!-- En-tête -->
+    <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:text="Recherche des caméras sur le Wi-Fi..."
-        android:textSize="15sp" />
+        android:orientation="vertical"
+        android:background="@color/zakia_primary"
+        android:paddingStart="18dp"
+        android:paddingEnd="18dp"
+        android:paddingTop="18dp"
+        android:paddingBottom="16dp">
 
-    <TextView
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="6dp"
-        android:text="Nouvelle caméra ? Connectez le téléphone au Wi-Fi de la caméra, puis « Configurer le Wi-Fi » pour la brancher sur le routeur."
-        android:textSize="12sp"
-        android:textColor="@color/zakia_text_light" />
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Ajouter une caméra"
+            android:textColor="@color/zakia_white"
+            android:textSize="20sp"
+            android:textStyle="bold" />
 
-    <androidx.recyclerview.widget.RecyclerView
-        android:id="@+id/rv_found"
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="3dp"
+            android:text="Comme YSxLite : recherche, Wi-Fi caméra, Wi-Fi maison, nom"
+            android:textColor="#D6DCF8"
+            android:textSize="12sp" />
+    </LinearLayout>
+
+    <ScrollView
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1"
-        android:layout_marginTop="12dp" />
+        android:fillViewport="true">
 
-    <Button
-        android:id="@+id/btn_wifi_cfg"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:text="Configurer le Wi-Fi (connexion caméra → routeur)" />
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:padding="14dp">
 
-    <Button
-        android:id="@+id/btn_search"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:text="Rechercher à nouveau" />
+            <!-- ===== Caméra déjà sur le Wi-Fi de la maison ===== -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:background="@drawable/bg_card"
+                android:padding="14dp">
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="1. Caméra déjà sur le Wi-Fi de la maison"
+                    android:textColor="@color/zakia_text"
+                    android:textSize="16sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:text="La caméra est déjà branchée sur le routeur (elle clignote ou elle est visible dans l'app). Touche « Rechercher » : elle apparaît ci-dessous, touche-la pour l'ajouter et lui donner son nom."
+                    android:textColor="@color/zakia_text_light"
+                    android:textSize="12sp" />
+
+                <Button
+                    android:id="@+id/btn_search"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:text="🔍 Rechercher les caméras" />
+
+                <ProgressBar
+                    android:id="@+id/pb_scan"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_gravity="center_horizontal"
+                    android:layout_marginTop="8dp"
+                    android:visibility="gone" />
+
+                <TextView
+                    android:id="@+id/tv_status"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:text="Prêt à rechercher."
+                    android:textColor="@color/zakia_text_light"
+                    android:textSize="12sp" />
+
+                <LinearLayout
+                    android:id="@+id/ll_found"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:orientation="vertical" />
+            </LinearLayout>
+
+            <!-- ===== Nouvelle caméra ===== -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:orientation="vertical"
+                android:background="@drawable/bg_card"
+                android:padding="14dp">
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="2. Nouvelle caméra (sortie d'usine)"
+                    android:textColor="@color/zakia_text"
+                    android:textSize="16sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:text="L'assistant reprend le parcours YSxLite :\n1. tu connectes le téléphone au Wi-Fi de la caméra ;\n2. l'app détecte la caméra et son nom ;\n3. tu choisis le Wi-Fi de la maison à utiliser ;\n4. tu donnes un nom à la caméra (dossier Nextcloud et site)."
+                    android:textColor="@color/zakia_text_light"
+                    android:textSize="12sp" />
+
+                <Button
+                    android:id="@+id/btn_wizard"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:text="🧙 Assistant d'installation (Wi-Fi caméra)" />
+            </LinearLayout>
+
+            <Button
+                android:id="@+id/btn_manual"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:text="⌨️ Saisir l'UID à la main" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:text="Astuce : le nom choisi ici devient le dossier de sauvegarde Nextcloud et le nom affiché sur le site (ex. « cuisine », « salle  TV »)."
+                android:textColor="@color/zakia_text_light"
+                android:textSize="11sp" />
+        </LinearLayout>
+    </ScrollView>
 </LinearLayout>

@@ -22,6 +22,10 @@ public class BootReceiver extends BroadcastReceiver {
         String a = intent.getAction();
         if (!Intent.ACTION_BOOT_COMPLETED.equals(a)
                 && !Intent.ACTION_MY_PACKAGE_REPLACED.equals(a)) return;
+        if (!new CameraStore(ctx).gatewayEnabled()) {
+            Log.i(TAG, "Téléphone observateur : pas de surveillance automatique");
+            return;
+        }
         Log.i(TAG, "Démarrage auto (" + a + ") : lancement de la surveillance");
         try {
             ctx.startForegroundService(new Intent(ctx, MotionRecorderService.class));

@@ -55,11 +55,37 @@ public class SettingsActivity extends AppCompatActivity {
             }
         });
 
-        // Enregistrement sur mouvement : démarre/arrête le service de surveillance
+        // Passerelle principale : un seul téléphone envoie le direct au site.
+        androidx.appcompat.widget.SwitchCompat swGateway =
+                findViewById(R.id.sw_gateway);
+        swGateway.setChecked(store.gatewayEnabled());
         androidx.appcompat.widget.SwitchCompat sw =
                 findViewById(R.id.sw_motion);
+        swGateway.setOnCheckedChangeListener((btn, on) -> {
+            store.setGatewayEnabled(on);
+            sw.setEnabled(on);
+            if (on) {
+                RelayPusher.start();
+                if (store.motionEnabled()) {
+                    startForegroundService(new Intent(this, MotionRecorderService.class));
+                }
+                toast("Passerelle activée : ce téléphone alimente le site.");
+            } else {
+                RelayPusher.stop();
+                stopService(new Intent(this, MotionRecorderService.class));
+                toast("Mode observateur : ce téléphone ne perturbe pas la passerelle.");
+            }
+        });
+
+        // Enregistrement sur mouvement : démarre/arrête le service de surveillance
         sw.setChecked(store.motionEnabled());
+        sw.setEnabled(store.gatewayEnabled());
         sw.setOnCheckedChangeListener((btn, on) -> {
+            if (on && !store.gatewayEnabled()) {
+                sw.setChecked(false);
+                toast("Active d'abord « passerelle principale » pour surveiller les caméras.");
+                return;
+            }
             store.setMotionEnabled(on);
             if (on) {
                 if (android.os.Build.VERSION.SDK_INT >= 33

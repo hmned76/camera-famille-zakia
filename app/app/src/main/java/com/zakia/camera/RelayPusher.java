@@ -45,7 +45,7 @@ public final class RelayPusher {
     // Clé partagée avec web/config.local.php ($RELAY_KEY) — injectée au build
     private static final String KEY = "12cc9cfff7e3b8fe4ef849af07e6e477";
     /** Version de l'app, visible dans les journaux du serveur (diagnostic). */
-    public static final String APP_VER = "2.9";
+    public static final String APP_VER = "3.0";
 
     private static final MediaType JPEG = MediaType.parse("image/jpeg");
     private static final long MIN_INTERVAL_WIFI_MS = 350;  // ~3 images/s sur Wi‑Fi
@@ -62,6 +62,8 @@ public final class RelayPusher {
     /** Messages vocaux pas encore remis à un gestionnaire de caméra. */
     private static final Map<String, byte[]> PENDING_TALK = new ConcurrentHashMap<>();
 
+    /** true sur le téléphone passerelle ; false sur un 2e téléphone « observateur ». */
+    private static volatile boolean enabled = true;
     /** true si un viewer regarde le site (le serveur nous le dit). */
     private static volatile boolean wanted = false;
     private static volatile boolean pollerStarted = false;
@@ -162,11 +164,16 @@ public final class RelayPusher {
      * direct (économie batterie) et récupère les commandes du site.
      */
     public static synchronized void start() {
+        enabled = true;
         if (pollerStarted) return;
         pollerStarted = true;
 
         Thread need = new Thread(() -> {
             while (true) {
+                if (!enabled) {
+                    try { Thread.sleep(2000); } catch (InterruptedException e) { return; }
+                    continue;
+                }
                 boolean ok = false;
                 for (String base : bases()) {
                     try {
@@ -195,6 +202,10 @@ public final class RelayPusher {
 
         Thread cmds = new Thread(() -> {
             while (true) {
+                if (!enabled) {
+                    try { Thread.sleep(2000); } catch (InterruptedException e) { return; }
+                    continue;
+                }
                 try {
                     pollCommands();
                     retryPendingTalk();
@@ -206,9 +217,16 @@ public final class RelayPusher {
         cmds.start();
     }
 
+    /** Met le relais en pause (téléphone « observateur », pas la passerelle). */
+    public static void stop() {
+        enabled = false;
+        wanted = false;
+        LAST.clear();
+    }
+
     /** Envoie une image du flux (jpg[0..len]) vers le site. */
     public static void push(String cameraName, byte[] jpg, int len) {
-        if (jpg == null || len <= 0) return;
+        if (!enabled || jpg == null || len <= 0) return;
         final String folder = PlaybackActivity.safeFolderName(cameraName);
         KNOWN.add(folder);
         if (!wanted) return;                 // personne ne regarde → on n'envoie rien

@@ -89,7 +89,9 @@ public class ZakiaApp extends Application {
             @Override public void onActivitySaveInstanceState(Activity a, Bundle b) { }
             @Override public void onActivityDestroyed(Activity a) { }
         });
-        RelayPusher.start(); // relais live : n'envoie que si un viewer regarde le site
+        // Relais live : uniquement sur le téléphone passerelle. Un 2e téléphone
+        // « observateur » (réglage) ne pousse rien au site et ne le perturbe pas.
+        if (new CameraStore(this).gatewayEnabled()) RelayPusher.start();
         registerNetworkCallback();
         new Thread(this::initSdk, "zakia-sdk-init").start();
     }

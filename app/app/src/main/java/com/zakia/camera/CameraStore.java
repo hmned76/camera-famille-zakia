@@ -102,6 +102,13 @@ public class CameraStore {
         prefs.edit().putBoolean("motion_enabled", on).apply();
     }
 
+    // --- Passerelle du site (un seul téléphone doit envoyer le direct) ---
+    /** true par défaut : ce téléphone alimente le site (relais + surveillance). */
+    public boolean gatewayEnabled() { return prefs.getBoolean("gateway_enabled", true); }
+    public void setGatewayEnabled(boolean on) {
+        prefs.edit().putBoolean("gateway_enabled", on).apply();
+    }
+
     /** URL WebDAV complète validée par le test de connexion (sinon vide). */
     public String ncBase() { return prefs.getString("nc_base", ""); }
     public void setNcBase(String base) { prefs.edit().putString("nc_base", base).apply(); }

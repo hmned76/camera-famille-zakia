@@ -42,7 +42,10 @@ public class MainActivity extends AppCompatActivity {
 
         tvCount = findViewById(R.id.tv_count);
 
-        findViewById(R.id.btn_add).setOnClickListener(v -> showAddDialog());
+        // « + Ajouter » ouvre directement l'assistant YSxLite (Wi-Fi caméra → routeur → nom).
+        findViewById(R.id.btn_add).setOnClickListener(v ->
+                startActivity(new android.content.Intent(this, WifiCfgActivity.class)));
+        // « Rechercher » liste les caméras déjà appairées sur le réseau de la maison.
         findViewById(R.id.btn_scan).setOnClickListener(v ->
                 startActivity(new android.content.Intent(this, AddScanActivity.class)));
         findViewById(R.id.btn_settings).setOnClickListener(v ->
@@ -212,9 +215,13 @@ public class MainActivity extends AppCompatActivity {
         if (ZakiaApp.isSdkReady()) {
             checkStatusLan();
             requestThumbStreams();   // vignettes de l'accueil
-            // Relance de la surveillance de mouvement si activée (le service peut
-            // avoir été tué : force-stop, redémarrage du téléphone, mémoire...)
-            if (store.motionEnabled()) relaunchMotionService();
+            // Relance de la surveillance de mouvement si activée ET si ce téléphone
+            // est la passerelle (un 2e téléphone observateur ne doit rien envoyer).
+            if (store.motionEnabled() && store.gatewayEnabled()) relaunchMotionService();
+            else if (!store.gatewayEnabled()) {
+                try { stopService(new android.content.Intent(this, MotionRecorderService.class)); }
+                catch (Throwable ignored) { }
+            }
             retryCheck = this::scheduleStatusCheck;
             retryHandler.postDelayed(retryCheck, 35000);
             return;

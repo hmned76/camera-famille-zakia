@@ -3,74 +3,302 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:orientation="vertical"
-    android:background="@color/zakia_bg"
-    android:padding="20dp">
+    android:background="@color/zakia_bg">
 
-    <TextView
-        android:id="@+id/tv_uid"
+    <!-- En-tête -->
+    <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:textSize="16sp"
-        android:textStyle="bold"
-        android:textColor="@color/zakia_text" />
+        android:orientation="vertical"
+        android:background="@color/zakia_primary"
+        android:paddingStart="18dp"
+        android:paddingEnd="18dp"
+        android:paddingTop="18dp"
+        android:paddingBottom="14dp">
 
-    <TextView
-        android:id="@+id/tv_step"
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Assistant caméra"
+            android:textColor="@color/zakia_white"
+            android:textSize="20sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/tv_step"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="3dp"
+            android:text="Étape 1 sur 4 — Wi-Fi de la caméra"
+            android:textColor="#D6DCF8"
+            android:textSize="12sp" />
+    </LinearLayout>
+
+    <ScrollView
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="14dp"
-        android:textColor="@color/zakia_text_light"
-        android:textSize="13sp" />
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:fillViewport="true">
 
-    <TextView
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="18dp"
-        android:text="1. Connectez le téléphone au Wi-Fi de la caméra (hotspot de la caméra)."
-        android:textSize="14sp"
-        android:textColor="@color/zakia_text" />
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:padding="16dp">
 
-    <TextView
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="6dp"
-        android:text="2. Donnez ici le Wi-Fi DU ROUTEUR (192.168.100.1) :"
-        android:textSize="14sp"
-        android:textColor="@color/zakia_text" />
+            <TextView
+                android:id="@+id/tv_title"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:textColor="@color/zakia_text"
+                android:textSize="18sp"
+                android:textStyle="bold" />
 
-    <EditText
-        android:id="@+id/et_router_ssid"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="12dp"
-        android:hint="Nom du Wi-Fi du routeur (SSID)"
-        android:inputType="text"
-        android:padding="12dp"
-        android:background="@android:drawable/edit_text" />
+            <TextView
+                android:id="@+id/tv_help"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:textColor="@color/zakia_text_light"
+                android:textSize="13sp" />
 
-    <EditText
-        android:id="@+id/et_router_pass"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="10dp"
-        android:hint="Mot de passe du Wi-Fi du routeur"
-        android:inputType="textPassword"
-        android:padding="12dp"
-        android:background="@android:drawable/edit_text" />
+            <!-- ===== Étape 1 : Wi-Fi de la caméra ===== -->
+            <LinearLayout
+                android:id="@+id/group_wifi"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="14dp"
+                android:orientation="vertical"
+                android:background="@drawable/bg_step"
+                android:padding="14dp">
 
-    <Button
-        android:id="@+id/btn_send"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="18dp"
-        android:text="Envoyer à la caméra" />
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="Wi-Fi actuel du téléphone"
+                    android:textColor="@color/zakia_text_light"
+                    android:textSize="12sp" />
 
-    <TextView
-        android:id="@+id/tv_status"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="14dp"
-        android:textColor="@color/zakia_text_light"
-        android:textSize="13sp" />
+                <TextView
+                    android:id="@+id/tv_current_wifi"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:text="—"
+                    android:textColor="@color/zakia_text"
+                    android:textSize="17sp"
+                    android:textStyle="bold" />
 
+                <TextView
+                    android:id="@+id/tv_wifi_state"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:textColor="@color/zakia_text"
+                    android:textSize="13sp" />
+
+                <Button
+                    android:id="@+id/btn_open_wifi"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:text="⚙ Ouvrir les réglages Wi-Fi" />
+
+                <Button
+                    android:id="@+id/btn_wifi_refresh"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="↻ J'ai changé de Wi-Fi — actualiser" />
+
+                <Button
+                    android:id="@+id/btn_wifi_next"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="Je suis connecté → Suivant" />
+            </LinearLayout>
+
+            <!-- ===== Étape 2 : détection de la caméra ===== -->
+            <LinearLayout
+                android:id="@+id/group_detect"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="14dp"
+                android:orientation="vertical"
+                android:background="@drawable/bg_step"
+                android:padding="14dp"
+                android:visibility="gone">
+
+                <TextView
+                    android:id="@+id/tv_detect_status"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:textColor="@color/zakia_text"
+                    android:textSize="13sp" />
+
+                <LinearLayout
+                    android:id="@+id/ll_cameras"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:orientation="vertical" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:text="La caméra n'apparaît pas ? Saisis son UID (écrit sur l'étiquette ou sous la caméra) :"
+                    android:textColor="@color/zakia_text_light"
+                    android:textSize="12sp" />
+
+                <EditText
+                    android:id="@+id/et_manual_uid"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:hint="UID (ex. PTZD157159LZYDD)"
+                    android:inputType="textCapCharacters"
+                    android:background="@drawable/bg_input"
+                    android:textSize="14sp" />
+
+                <Button
+                    android:id="@+id/btn_search_camera"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="↻ Rechercher la caméra sur ce Wi-Fi" />
+
+                <Button
+                    android:id="@+id/btn_detect_next"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="Caméra trouvée → Suivant" />
+            </LinearLayout>
+
+            <!-- ===== Étape 3 : Wi-Fi de la maison ===== -->
+            <LinearLayout
+                android:id="@+id/group_router"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="14dp"
+                android:orientation="vertical"
+                android:background="@drawable/bg_step"
+                android:padding="14dp"
+                android:visibility="gone">
+
+                <TextView
+                    android:id="@+id/tv_router_status"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:textColor="@color/zakia_text"
+                    android:textSize="13sp" />
+
+                <LinearLayout
+                    android:id="@+id/ll_networks"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:orientation="vertical" />
+
+                <Button
+                    android:id="@+id/btn_scan_wifi"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="↻ Actualiser la liste des Wi-Fi" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:text="Wi-Fi de la maison à utiliser par la caméra :"
+                    android:textColor="@color/zakia_text_light"
+                    android:textSize="12sp" />
+
+                <EditText
+                    android:id="@+id/et_router_ssid"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:hint="Nom du Wi-Fi de la maison (SSID)"
+                    android:inputType="text"
+                    android:background="@drawable/bg_input"
+                    android:textSize="14sp" />
+
+                <EditText
+                    android:id="@+id/et_router_pass"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:hint="Mot de passe du Wi-Fi de la maison"
+                    android:inputType="textPassword"
+                    android:background="@drawable/bg_input"
+                    android:textSize="14sp" />
+
+                <Button
+                    android:id="@+id/btn_send"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:text="📤 Envoyer la configuration à la caméra" />
+            </LinearLayout>
+
+            <!-- ===== Étape 4 : nom de la caméra ===== -->
+            <LinearLayout
+                android:id="@+id/group_done"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="14dp"
+                android:orientation="vertical"
+                android:background="@drawable/bg_step"
+                android:padding="14dp"
+                android:visibility="gone">
+
+                <TextView
+                    android:id="@+id/tv_done_text"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:textColor="@color/zakia_text"
+                    android:textSize="13sp" />
+
+                <EditText
+                    android:id="@+id/et_camera_name"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:hint="Nom de la caméra (ex. cuisine, salle  TV)"
+                    android:inputType="text"
+                    android:background="@drawable/bg_input"
+                    android:textSize="15sp" />
+
+                <Button
+                    android:id="@+id/btn_save_name"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:text="✅ Enregistrer le nom et terminer" />
+            </LinearLayout>
+
+            <ProgressBar
+                android:id="@+id/pb_busy"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center_horizontal"
+                android:layout_marginTop="10dp"
+                android:visibility="gone" />
+
+            <TextView
+                android:id="@+id/tv_status"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:textColor="@color/zakia_text_light"
+                android:textSize="12sp" />
+
+            <Button
+                android:id="@+id/btn_back_step"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:text="← Étape précédente"
+                android:visibility="gone" />
+        </LinearLayout>
+    </ScrollView>
 </LinearLayout>
