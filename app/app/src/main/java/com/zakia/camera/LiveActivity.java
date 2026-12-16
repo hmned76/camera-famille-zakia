@@ -495,10 +495,12 @@ public class LiveActivity extends AppCompatActivity {
                         avcDec.setCallback(new AvcDecoder.ICallBack() {
                             @Override public void onDecFrame(String d, int w, int h, byte[] yuv, int a, int b) { }
                             @Override public void onDecFrame(String d, int a, int b, byte[] yuv, int c, int d2, int w, int h) {
-                                if (myRender != null && w > 0 && h > 0) {
-                                    myRender.writeSample(yuv, w, h);
-                                    runOnUiThread(() -> status(""));
-                                }
+                                try {
+                                    if (myRender != null && w > 0 && h > 0) {
+                                        myRender.writeSample(yuv, w, h);
+                                        runOnUiThread(() -> status(""));
+                                    }
+                                } catch (Throwable ignored) { }
                             }
                         });
                         avcDec.StartDecThread();

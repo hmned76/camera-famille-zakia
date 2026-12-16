@@ -113,6 +113,28 @@ function relay_authed(): bool {
 $action = $_GET['action'] ?? '';
 $cam = trim((string)($_GET['cam'] ?? ''));
 
+/* ------------------------- RAPPORT DE CRASH APK -------------------------- */
+/* Le téléphone envoie la stack trace si l'app plante (diagnostic uniquement). */
+if ($action === 'crash') {
+    if ($RELAY_KEY === '' || !live_key_ok($RELAY_KEY)) {
+        http_response_code(403); echo 'forbidden'; exit;
+    }
+    $body = file_get_contents('php://input');
+    if ($body === false || trim($body) === '') { http_response_code(400); echo 'empty'; exit; }
+    $body = substr($body, 0, 20000);
+    $log = __DIR__ . '/logs/android-crash.log';
+    if (!is_dir(dirname($log))) @mkdir(dirname($log), 0775, true);
+    @file_put_contents($log, '[' . date('c') . '] ' . trim($body) . "\n", FILE_APPEND);
+    // garder au maximum 200 Ko de journaux
+    if (is_file($log) && filesize($log) > 200000) {
+        $keep = substr(file_get_contents($log), -150000);
+        $start = strpos($keep, "\n");
+        if ($start !== false) $keep = substr($keep, $start + 1);
+        @file_put_contents($log, $keep);
+    }
+    echo 'ok'; exit;
+}
+
 /* ------------------------------- PUSH ---------------------------------- */
 if ($action === 'push') {
     $key = (string)($_GET['key'] ?? '');

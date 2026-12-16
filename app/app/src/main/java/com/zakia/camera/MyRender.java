@@ -2,6 +2,7 @@ package com.zakia.camera;
 
 import android.opengl.GLES20;
 import android.opengl.GLSurfaceView;
+import android.util.Log;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -15,6 +16,8 @@ import javax.microedition.khronos.opengles.GL10;
  * AvcDecoder → YUV → MyRender.writeSample → GLSurfaceView).
  */
 public class MyRender implements GLSurfaceView.Renderer {
+
+    private static final String TAG = "MyRender";
 
     private final GLSurfaceView glView;
     private byte[] yuvData = null;
@@ -56,13 +59,27 @@ public class MyRender implements GLSurfaceView.Renderer {
         view.setEGLContextClientVersion(2);
     }
 
-    /** Appelé par l'activité à chaque frame YUV décodée (w*height*3/2 octets). */
+    /** Appelé par l'activité à chaque frame YUV décodée (w*height*3/2 octets).
+     *  Une trame tronquée ou de taille incohérente ne doit JAMAIS faire planter l'app. */
     public void writeSample(byte[] yuv, int w, int h) {
-        this.yuvData = yuv;
-        this.width = w;
-        this.height = h;
-        this.newData = true;
-        if (glView != null) glView.requestRender();
+        try {
+            if (yuv == null || w <= 0 || h <= 0) return;
+            long needLong = (long) w * h * 3 / 2;
+            if (needLong <= 0 || needLong > Integer.MAX_VALUE || yuv.length < needLong) {
+                Log.w(TAG, "Trame YUV ignorée : " + yuv.length + " octets pour " + w + "x" + h);
+                return;
+            }
+            int need = (int) needLong;
+            byte[] copy = new byte[need];
+            System.arraycopy(yuv, 0, copy, 0, need);
+            this.yuvData = copy;
+            this.width = w;
+            this.height = h;
+            this.newData = true;
+            if (glView != null) glView.requestRender();
+        } catch (Throwable t) {
+            Log.w(TAG, "writeSample ignoré", t);
+        }
     }
 
     @Override
@@ -103,38 +120,45 @@ public class MyRender implements GLSurfaceView.Renderer {
 
     @Override
     public void onDrawFrame(GL10 gl) {
-        GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
-        if (yuvData == null || width <= 0 || height <= 0) return;
-        if (newData) {
-            newData = false;
-            int ySize = width * height;
-            int uvSize = ySize / 4;
-            yBuf = ByteBuffer.wrap(yuvData, 0, ySize);
-            uBuf = ByteBuffer.wrap(yuvData, ySize, uvSize);
-            vBuf = ByteBuffer.wrap(yuvData, ySize + uvSize, uvSize);
-            upload(0, yBuf, width, height);
-            upload(1, uBuf, width / 2, height / 2);
-            upload(2, vBuf, width / 2, height / 2);
-        }
-        GLES20.glUseProgram(programHandle);
-        int posSlot = GLES20.glGetAttribLocation(programHandle, "vPosition");
-        int texSlot = GLES20.glGetAttribLocation(programHandle, "aTexCoord");
-        posBuffer.position(0);
-        GLES20.glVertexAttribPointer(posSlot, 2, GLES20.GL_FLOAT, false, 0, posBuffer);
-        GLES20.glEnableVertexAttribArray(posSlot);
-        coordBuffer.position(0);
-        GLES20.glVertexAttribPointer(texSlot, 2, GLES20.GL_FLOAT, false, 0, coordBuffer);
-        GLES20.glEnableVertexAttribArray(texSlot);
+        try {
+            GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
+            if (programHandle == 0 || posBuffer == null || coordBuffer == null) return;
+            if (yuvData == null || width <= 0 || height <= 0) return;
+            long needLong = (long) width * height * 3 / 2;
+            if (needLong <= 0 || needLong > Integer.MAX_VALUE || yuvData.length < needLong) return;
+            if (newData) {
+                newData = false;
+                int ySize = width * height;
+                int uvSize = ySize / 4;
+                yBuf = ByteBuffer.wrap(yuvData, 0, ySize);
+                uBuf = ByteBuffer.wrap(yuvData, ySize, uvSize);
+                vBuf = ByteBuffer.wrap(yuvData, ySize + uvSize, uvSize);
+                upload(0, yBuf, width, height);
+                upload(1, uBuf, width / 2, height / 2);
+                upload(2, vBuf, width / 2, height / 2);
+            }
+            GLES20.glUseProgram(programHandle);
+            int posSlot = GLES20.glGetAttribLocation(programHandle, "vPosition");
+            int texSlot = GLES20.glGetAttribLocation(programHandle, "aTexCoord");
+            posBuffer.position(0);
+            GLES20.glVertexAttribPointer(posSlot, 2, GLES20.GL_FLOAT, false, 0, posBuffer);
+            GLES20.glEnableVertexAttribArray(posSlot);
+            coordBuffer.position(0);
+            GLES20.glVertexAttribPointer(texSlot, 2, GLES20.GL_FLOAT, false, 0, coordBuffer);
+            GLES20.glEnableVertexAttribArray(texSlot);
 
-        for (int i = 0; i < 3; i++) {
-            GLES20.glActiveTexture(GLES20.GL_TEXTURE0 + i);
-            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texture[i]);
-            GLES20.glUniform1i(GLES20.glGetUniformLocation(programHandle,
-                    new String[]{"Ytex", "Utex", "Vtex"}[i]), i);
+            for (int i = 0; i < 3; i++) {
+                GLES20.glActiveTexture(GLES20.GL_TEXTURE0 + i);
+                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texture[i]);
+                GLES20.glUniform1i(GLES20.glGetUniformLocation(programHandle,
+                        new String[]{"Ytex", "Utex", "Vtex"}[i]), i);
+            }
+            GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
+            GLES20.glDisableVertexAttribArray(posSlot);
+            GLES20.glDisableVertexAttribArray(texSlot);
+        } catch (Throwable t) {
+            Log.w(TAG, "Rendu vidéo ignoré (trame invalide)", t);
         }
-        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
-        GLES20.glDisableVertexAttribArray(posSlot);
-        GLES20.glDisableVertexAttribArray(texSlot);
     }
 
     private void upload(int index, ByteBuffer data, int w, int h) {

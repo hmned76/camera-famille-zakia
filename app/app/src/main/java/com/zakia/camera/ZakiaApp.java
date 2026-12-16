@@ -72,6 +72,8 @@ public class ZakiaApp extends Application {
     public void onCreate() {
         super.onCreate();
         instance = this;
+        // Dernier filet : garder la trace de tout crash natif/SDK pour diagnostic.
+        CrashReporter.install(this);
         registerActivityLifecycleCallbacks(new ActivityLifecycleCallbacks() {
             @Override public void onActivityCreated(Activity a, Bundle b) { }
             @Override public void onActivityStarted(Activity a) { AppLock.onActivityStarted(); }
