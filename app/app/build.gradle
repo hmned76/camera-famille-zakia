@@ -2,16 +2,28 @@ plugins {
     id 'com.android.application'
 }
 
+// Identifiants Nextcloud par défaut : lus depuis local.properties (NON versionné),
+// jamais écrits en dur dans le code source poussé sur GitHub.
+def localProps = new Properties()
+def localFile = rootProject.file('local.properties')
+if (localFile.exists()) localFile.withInputStream { localProps.load(it) }
+
 android {
     namespace 'com.zakia.camera'
     compileSdk 34
+
+    buildFeatures {
+        buildConfig true
+    }
 
     defaultConfig {
         applicationId "com.zakia.camera"
         minSdk 24
         targetSdk 34
-        versionCode 23
-        versionName "4.1"
+        versionCode 24
+        versionName "4.2"
+        buildConfigField "String", "NC_DEFAULT_USER", "\"${localProps.getProperty('nc.default.user', 'serveur-mned')}\""
+        buildConfigField "String", "NC_DEFAULT_PASS", "\"${localProps.getProperty('nc.default.pass', '')}\""
     }
 
     buildTypes {

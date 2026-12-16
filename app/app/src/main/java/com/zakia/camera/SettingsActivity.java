@@ -31,8 +31,12 @@ public class SettingsActivity extends AppCompatActivity {
         String urlEnregistree = store.ncUrl();
         etUrl.setText(urlEnregistree == null || urlEnregistree.trim().isEmpty()
                 ? "192.168.100.199/nextcloud" : urlEnregistree);
-        etUser.setText(store.ncUser());
-        etPass.setText(store.ncPass());
+        String user = store.ncUser();
+        etUser.setText(user == null || user.trim().isEmpty()
+                ? BuildConfig.NC_DEFAULT_USER : user);
+        String pass = store.ncPass();
+        etPass.setText(pass == null || pass.isEmpty()
+                ? BuildConfig.NC_DEFAULT_PASS : pass);
         updatePreview();
 
         android.widget.TextView tvVersion = findViewById(R.id.tv_settings_version);
