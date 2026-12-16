@@ -66,6 +66,7 @@ public class MotionRecorderService extends Service {
     private ZakiaApp.SdkVideoListener listener;
     private CameraStore store;
     private volatile boolean running = false;
+    private boolean fgOk = false;
 
     /** Caméra actuellement regardée en Live : le service ne doit PAS gérer son
      *  flux (sinon le Live et le service se battent et la caméra coupe tout). */
@@ -75,11 +76,20 @@ public class MotionRecorderService extends Service {
     public void onCreate() {
         super.onCreate();
         store = new CameraStore(this);
-        startForeground(1, buildNotification("Surveillance des mouvements active"));
+        try {
+            startForeground(1, buildNotification("Surveillance des mouvements active"));
+            fgOk = true;
+        } catch (Throwable t) {
+            // Android 14 refuse parfois le FGS (permission microphone/service).
+            // Mieux vaut arrêter la surveillance que faire tomber toute l'app.
+            android.util.Log.e("MotionRecorderService", "FGS refusé", t);
+            stopSelf();
+        }
     }
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        if (!fgOk) { stopSelf(); return START_NOT_STICKY; }
         running = true;
         startWatching();
         return START_STICKY;

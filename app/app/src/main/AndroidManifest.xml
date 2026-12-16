@@ -71,7 +71,7 @@
         <service
             android:name=".MotionRecorderService"
             android:exported="false"
-            android:foregroundServiceType="connectedDevice|microphone" />
+            android:foregroundServiceType="connectedDevice" />
 
         <!-- Relance automatique de la surveillance après redémarrage / mise à jour -->
         <receiver
