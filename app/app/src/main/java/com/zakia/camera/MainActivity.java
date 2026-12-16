@@ -351,7 +351,12 @@ public class MainActivity extends AppCompatActivity {
             String u = c.uid == null ? "" : c.uid.trim().toUpperCase(java.util.Locale.ROOT);
             boolean ptzd = u.matches("[A-Z][A-Z0-9]+") && !u.matches("\\d+")
                     && !u.startsWith("ONVIF-") && !u.startsWith("LAN-");
-            if (!ptzd) store.remove(c.uid);
+            if (!ptzd) { store.remove(c.uid); continue; }
+            // Alignement avec le dossier Nextcloud « salle  TV » (2 espaces)
+            if ("PTZD157159LZYDD".equals(u) && c.name != null
+                    && "salle TV".equalsIgnoreCase(c.name.trim())) {
+                store.rename(c.uid, "salle  TV");
+            }
         }
         if (!store.list().isEmpty()) return;
         // Noms alignés sur les dossiers Nextcloud (sauvegarde + site).

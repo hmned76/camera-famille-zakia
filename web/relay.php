@@ -20,7 +20,10 @@ $DIR = '/dev/shm/zakia-live';
 if (!is_dir($DIR)) @mkdir($DIR, 0775, true);
 
 function live_safe(string $cam): string {
-    return preg_replace('/[^A-Za-z0-9_-]/', '_', $cam);
+    /* « salle TV », « salle  TV » et « salle__TV » doivent désigner la MÊME
+       caméra : sans cette normalisation, le site cherchait salle__TV alors que
+       le téléphone poussait salle_TV → image toujours introuvable. */
+    return trim(preg_replace('/[^A-Za-z0-9]+/', '_', $cam), '_');
 }
 function live_jpg(string $dir, string $cam): string {
     return $dir . '/' . live_safe($cam) . '.jpg';
