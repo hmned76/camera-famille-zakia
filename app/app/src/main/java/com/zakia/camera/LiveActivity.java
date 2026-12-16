@@ -44,8 +44,10 @@ public class LiveActivity extends AppCompatActivity {
     /** MODE SÛR : une seule commande de flux, comme la version qui fonctionnait.
      *  L'init complète, l'audio et le décodeur H264 natif faisaient planter le SDK. */
     private static final boolean SAFE_VIDEO = true;
-    /** Audio réactivé sans le décodeur H264 : capacité (1,9,1) + haut-parleur (1,2,1). */
-    private static final boolean ENABLE_AUDIO = true;
+    /** Capacité audio (1,9,1) conservée pour « Parler » ; le Haut-parleur (1,2,1)
+     *  fait planter le SDK natif → il n'est plus envoyé automatiquement. */
+    private static final boolean ENABLE_AUDIO_CAP = true;
+    private static final boolean ENABLE_AUDIO_SPEAKER = false;
     private int qualityIndex = 1; // HD par défaut
 
     private String uid, name;
@@ -333,31 +335,28 @@ public class LiveActivity extends AppCompatActivity {
         }, "zakia-ircut").start();
     }
 
-    /** Active la capacité audio de la session puis le haut-parleur. Sans la
-     *  commande (1,9,1), ni le micro de l'APK ni « Parler » du site ne marchent. */
-    private void enableAudio() {
+    /** Active UNIQUEMENT la capacité audio (1,9,1) : nécessaire au micro et à
+     *  « Parler ». Le haut-parleur (1,2,1) est laissé à l'utilisateur (bouton)
+     *  car il faisait planter le SDK natif sur Android 14. */
+    private void enableAudioCap() {
         new Thread(() -> {
             try {
                 int sit = sessionOf();
                 if (sit < 0) sit = 0;
-                CrashReporter.mark("Live: activation audio capacite");
+                CrashReporter.mark("Live: activation capacite micro");
                 IntegerBean cap = new IntegerBean();
                 cap.setValue(1);
                 IlnkApiMgr.AsynCmdSend(uid, sit, 1, 9, cap);
-                Thread.sleep(300);
-                IntegerBean spk = new IntegerBean();
-                spk.setValue(1);
-                IlnkApiMgr.AsynCmdSend(uid, sit, 1, 2, spk);
-                speakerOn = true;
-                CrashReporter.mark("Live: audio active");
+                CrashReporter.mark("Live: capacite micro envoyee");
             } catch (Throwable t) {
-                Log.e(TAG, "Activation audio impossible", t);
+                Log.e(TAG, "Activation micro impossible", t);
             }
-        }, "zakia-audio-on").start();
+        }, "zakia-audio-cap").start();
     }
 
     /** Haut-parleur / micro : le SDK natif gère l'audio une fois la commande envoyée. */
     private void cmdAudio(boolean on) {
+        CrashReporter.mark("Live: bouton haut-parleur " + (on ? "ON" : "OFF"));
         new Thread(() -> {
             try {
                 IntegerBean b = new IntegerBean();
@@ -629,7 +628,7 @@ public class LiveActivity extends AppCompatActivity {
         if (!SAFE_VIDEO) initSequence();
         CrashReporter.mark("Live: demande du flux");
         requestVideo();
-        if (ENABLE_AUDIO) enableAudio();
+        if (ENABLE_AUDIO_CAP) enableAudioCap();
     }
 
     /** Séquence d'initialisation YSxLite — UNE FOIS par connexion (jamais répétée :
