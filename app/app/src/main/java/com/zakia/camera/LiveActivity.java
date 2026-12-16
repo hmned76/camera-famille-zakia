@@ -44,6 +44,8 @@ public class LiveActivity extends AppCompatActivity {
     /** MODE SÛR : une seule commande de flux, comme la version qui fonctionnait.
      *  L'init complète, l'audio et le décodeur H264 natif faisaient planter le SDK. */
     private static final boolean SAFE_VIDEO = true;
+    /** Audio réactivé sans le décodeur H264 : capacité (1,9,1) + haut-parleur (1,2,1). */
+    private static final boolean ENABLE_AUDIO = true;
     private int qualityIndex = 1; // HD par défaut
 
     private String uid, name;
@@ -194,8 +196,10 @@ public class LiveActivity extends AppCompatActivity {
         // ---- Centre/réinitialisation PTZ : débloque le contrôleur de la caméra
         //      (commande (0,10,10) = CENTER d'YSxLite) ----
         findViewById(R.id.btn_center).setOnClickListener(v -> {
+            CrashReporter.mark("Live: recentrage PTZ");
             cmdPtzSet(0, 10, 10);   // variante valeur 10 (vitesse ?)
             cmdPtzSet(0, 10, 0);    // variante valeur 0
+            cmdPtzSet(0, 0, 0);     // variante « home » utilisée par certains modèles
             toast("🎯 Recentrage envoyé — reteste les flèches");
         });
 
@@ -329,6 +333,29 @@ public class LiveActivity extends AppCompatActivity {
         }, "zakia-ircut").start();
     }
 
+    /** Active la capacité audio de la session puis le haut-parleur. Sans la
+     *  commande (1,9,1), ni le micro de l'APK ni « Parler » du site ne marchent. */
+    private void enableAudio() {
+        new Thread(() -> {
+            try {
+                int sit = sessionOf();
+                if (sit < 0) sit = 0;
+                CrashReporter.mark("Live: activation audio capacite");
+                IntegerBean cap = new IntegerBean();
+                cap.setValue(1);
+                IlnkApiMgr.AsynCmdSend(uid, sit, 1, 9, cap);
+                Thread.sleep(300);
+                IntegerBean spk = new IntegerBean();
+                spk.setValue(1);
+                IlnkApiMgr.AsynCmdSend(uid, sit, 1, 2, spk);
+                speakerOn = true;
+                CrashReporter.mark("Live: audio active");
+            } catch (Throwable t) {
+                Log.e(TAG, "Activation audio impossible", t);
+            }
+        }, "zakia-audio-on").start();
+    }
+
     /** Haut-parleur / micro : le SDK natif gère l'audio une fois la commande envoyée. */
     private void cmdAudio(boolean on) {
         new Thread(() -> {
@@ -385,9 +412,20 @@ public class LiveActivity extends AppCompatActivity {
     /** Zoom d'affichage : agrandit l'image autour du centre. */
     private void setZoom(float z) {
         zoomLevel = Math.max(1f, Math.min(5f, z));
-        ImageView iv = findViewById(R.id.iv_mjpg);
-        iv.setScaleX(zoomLevel);
-        iv.setScaleY(zoomLevel);
+        applyTransform();
+        toast("Zoom : " + String.format(java.util.Locale.ROOT, "%.1f", zoomLevel) + "x");
+    }
+
+    /** Rotation et zoom sont ré-appliqués à CHAQUE image : sinon le zoom sautait
+     *  dès qu'une nouvelle trameMJPEG remplaçait le bitmap. */
+    private void applyTransform() {
+        try {
+            ImageView iv = findViewById(R.id.iv_mjpg);
+            iv.setPivotX(iv.getWidth() / 2f);
+            iv.setPivotY(iv.getHeight() / 2f);
+            iv.setScaleX(zoomLevel);
+            iv.setScaleY(zoomLevel);
+        } catch (Throwable ignored) { }
     }
 
     /** Applique la rotation courante puis affiche (comme YSxLite updateRotate). */
@@ -396,6 +434,7 @@ public class LiveActivity extends AppCompatActivity {
         ImageView iv = findViewById(R.id.iv_mjpg);
         if (rotateValue == 0) {
             iv.setImageBitmap(bmp);
+            applyTransform();
             return;
         }
         android.graphics.Matrix m = new android.graphics.Matrix();
@@ -407,6 +446,7 @@ public class LiveActivity extends AppCompatActivity {
         } catch (Throwable t) {
             iv.setImageBitmap(bmp); // secours : image sans rotation
         }
+        applyTransform();
     }
 
     /** Capture l'image MJPEG courante, la sauvegarde et l'envoie vers Nextcloud. */
@@ -589,6 +629,7 @@ public class LiveActivity extends AppCompatActivity {
         if (!SAFE_VIDEO) initSequence();
         CrashReporter.mark("Live: demande du flux");
         requestVideo();
+        if (ENABLE_AUDIO) enableAudio();
     }
 
     /** Séquence d'initialisation YSxLite — UNE FOIS par connexion (jamais répétée :
