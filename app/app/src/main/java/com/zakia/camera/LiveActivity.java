@@ -44,9 +44,11 @@ public class LiveActivity extends AppCompatActivity {
     /** MODE SÛR : une seule commande de flux, comme la version qui fonctionnait.
      *  L'init complète, l'audio et le décodeur H264 natif faisaient planter le SDK. */
     private static final boolean SAFE_VIDEO = true;
-    /** Capacité audio (1,9,1) conservée pour « Parler » ; le Haut-parleur (1,2,1)
-     *  fait planter le SDK natif → il n'est plus envoyé automatiquement. */
-    private static final boolean ENABLE_AUDIO_CAP = true;
+    /** TOUTE commande audio native (1,9,1) et (1,2,1) fait planter le SDK sur
+     *  ce téléphone (crash natif, 2 à 6 s après l'envoi). On n'envoie plus RIEN
+     *  à l'ouverture : la vidéo MJPEG reste stable. Les boutons micro/HP restent
+     *  disponibles mais ne sont plus activés automatiquement. */
+    private static final boolean ENABLE_AUDIO_CAP = false;
     private static final boolean ENABLE_AUDIO_SPEAKER = false;
     private int qualityIndex = 1; // HD par défaut
 
@@ -626,9 +628,10 @@ public class LiveActivity extends AppCompatActivity {
         }, "zakia-video-keeper");
         if (!SAFE_VIDEO) videoKeeper.start();
         if (!SAFE_VIDEO) initSequence();
-        CrashReporter.mark("Live: demande du flux");
+        CrashReporter.mark("Live: demande du flux (sans audio natif)");
         requestVideo();
-        if (ENABLE_AUDIO_CAP) enableAudioCap();
+        // AUCUNE commande audio à l'ouverture : (1,9,1) fait planter le SDK natif.
+        // if (ENABLE_AUDIO_CAP) enableAudioCap();
     }
 
     /** Séquence d'initialisation YSxLite — UNE FOIS par connexion (jamais répétée :
