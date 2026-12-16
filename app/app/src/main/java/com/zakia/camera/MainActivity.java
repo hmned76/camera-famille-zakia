@@ -81,6 +81,7 @@ public class MainActivity extends AppCompatActivity {
             });
         };
         ZakiaApp.addListener(sessionListener);
+        CrashReporter.mark("Accueil: verification statuts");
         scheduleStatusCheck();
         autoDiscover();
         startThumbnails();
@@ -260,6 +261,7 @@ public class MainActivity extends AppCompatActivity {
         SdkBridge.searchLan(found -> runOnUiThread(() -> {
             boolean added = false;
             for (SdkBridge.Found f : found) {
+                if (f.uid == null || f.uid.matches("\\d+")) continue; // Yoosee/Gwell ignorée
                 boolean exists = false;
                 for (CameraStore.Cam c : store.list())
                     if (c.uid.equalsIgnoreCase(f.uid)) { exists = true; break; }
@@ -275,24 +277,9 @@ public class MainActivity extends AppCompatActivity {
             }
         }));
         // 2) caméras ONVIF branchées sur le routeur
-        OnvifDiscovery.discover(found -> runOnUiThread(() -> {
-            boolean added = false;
-            for (OnvifDiscovery.Found f : found) {
-                String uid = "ONVIF-" + f.ip;
-                boolean exists = false;
-                for (CameraStore.Cam c : store.list())
-                    if (c.uid.equalsIgnoreCase(uid)) { exists = true; break; }
-                if (!exists) {
-                    store.add(uid, "Caméra ONVIF " + f.ip);
-                    added = true;
-                }
-                store.setOnline(uid, true);
-            }
-            if (added) {
-                adapter.reload();
-                android.widget.Toast.makeText(this, "Caméra ONVIF détectée sur le routeur", android.widget.Toast.LENGTH_SHORT).show();
-            }
-        }));
+        // Découverte ONVIF désactivée dans l'app : elle ajoutait des caméras
+        // inconnues (ex. 100.x) qui perturbaient la liste. Seules les 2 PTZD restent.
+        // OnvifDiscovery.discover(found -> runOnUiThread(() -> { ... }));
         // 3) n'importe quelle caméra reliée au routeur maison (192.168.100.x),
         //    même si elle ne répond ni au P2P ni à l'ONVIF multicast
         LanScanner.scan(found -> runOnUiThread(() -> {
@@ -358,6 +345,14 @@ public class MainActivity extends AppCompatActivity {
         for (String junk : new String[]{"LAN-192.168.100.29", "LAN-192.168.100.199",
                 "LAN-192.168.100.237", "XXX421749RLRKP"})
             store.remove(junk);
+        // v4.0 : ne garder que les vraies PTZD (UID avec lettres). Supprime les
+        // tuiles ONVIF/LAN et l'ancienne caméra numérique Yoosee restées en mémoire.
+        for (CameraStore.Cam c : new java.util.ArrayList<>(store.list())) {
+            String u = c.uid == null ? "" : c.uid.trim().toUpperCase(java.util.Locale.ROOT);
+            boolean ptzd = u.matches("[A-Z][A-Z0-9]+") && !u.matches("\\d+")
+                    && !u.startsWith("ONVIF-") && !u.startsWith("LAN-");
+            if (!ptzd) store.remove(c.uid);
+        }
         if (!store.list().isEmpty()) return;
         // Noms alignés sur les dossiers Nextcloud (sauvegarde + site).
         store.add("PTZD156189HOKOU", "cuisine");

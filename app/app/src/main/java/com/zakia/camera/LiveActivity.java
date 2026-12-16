@@ -41,6 +41,9 @@ public class LiveActivity extends AppCompatActivity {
     /** Qualités d'YSxLite (mStreamList de LiveSingleAty). */
     private static final int[] QUALITY_CODES = {255, 254, 253, 252};
     private static final String[] QUALITY_NAMES = {"Fluide", "HD", "SD", "FHD"};
+    /** MODE SÛR : une seule commande de flux, comme la version qui fonctionnait.
+     *  L'init complète, l'audio et le décodeur H264 natif faisaient planter le SDK. */
+    private static final boolean SAFE_VIDEO = true;
     private int qualityIndex = 1; // HD par défaut
 
     private String uid, name;
@@ -117,6 +120,7 @@ public class LiveActivity extends AppCompatActivity {
         ZakiaApp.addListener(sessionListener);
 
         qualityIndex = defaultQuality(); // HD en Wi‑Fi, Fluide en 4G/5G
+        CrashReporter.mark("Live: ecran ouvert " + uid);
         wireControls();
         connectAndStartVideo();
     }
@@ -451,6 +455,7 @@ public class LiveActivity extends AppCompatActivity {
             return;
         }
         status("Vérification de la connexion…");
+        CrashReporter.mark("Live: verification statut " + uid);
         // Partage la session P2P de l'accueil : jamais de second DevConnect
         StatusBridge.check(uid, (checkedUid, online, code) -> runOnUiThread(() -> {
             if (isFinishing() || isDestroyed()) return;
@@ -485,6 +490,7 @@ public class LiveActivity extends AppCompatActivity {
 
         videoListener = new ZakiaApp.SdkVideoListener() {
             @Override public void onH264(String devId, int sit, byte[] buf, int len, int frameType, int param) {
+                if (SAFE_VIDEO) return; // décodeur natif désactivé : on utilise le MJPEG
                 if (!uid.equalsIgnoreCase(devId) || buf == null || len <= 0) return;
                 if (sit >= 0) streamSit = sit; // LE sit de la session vidéo réelle
                 framesReceived++;
@@ -522,6 +528,7 @@ public class LiveActivity extends AppCompatActivity {
                 if (mjpgFrames == 0) {
                     Log.i(TAG, "Première image MJPEG " + bmp.getWidth() + "x" + bmp.getHeight()
                             + " sit=" + sessionOf());
+                    CrashReporter.mark("Live: 1ere image MJPEG recue");
                     runOnUiThread(() -> status(""));
                 }
                 mjpgFrames++;
@@ -578,8 +585,9 @@ public class LiveActivity extends AppCompatActivity {
                 try { Thread.sleep(3000); } catch (InterruptedException e) { return; }
             }
         }, "zakia-video-keeper");
-        videoKeeper.start();
-        initSequence();
+        if (!SAFE_VIDEO) videoKeeper.start();
+        if (!SAFE_VIDEO) initSequence();
+        CrashReporter.mark("Live: demande du flux");
         requestVideo();
     }
 
@@ -613,10 +621,13 @@ public class LiveActivity extends AppCompatActivity {
                 int sit = sessionOf();
                 if (sit < 0) sit = 0;
                 IntegerBean stream = new IntegerBean();
-                stream.setValue(QUALITY_CODES[qualityIndex]);
+                // En mode sûr : commande minimale identique à la version stable v3.7.
+                stream.setValue(SAFE_VIDEO ? 1 : QUALITY_CODES[qualityIndex]);
                 int ret = IlnkApiMgr.SynCmdSend(uid, sit, 1, 0, stream);
-                Log.i(TAG, "Flux " + QUALITY_NAMES[qualityIndex]
+                Log.i(TAG, "Flux " + (SAFE_VIDEO ? "stable" : QUALITY_NAMES[qualityIndex])
                         + " ret=" + ret + " sit=" + sit);
+                CrashReporter.mark("Live: commande flux envoyee ret=" + ret);
+                if (SAFE_VIDEO) return; // ni audio ni init : source du plantage natif
                 // CAPACITÉ AUDIO de la session — sans (1,9,1) : pas de son ni de micro
                 Thread.sleep(300);
                 IntegerBean cap = new IntegerBean();
