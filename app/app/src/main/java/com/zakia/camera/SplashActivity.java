@@ -6,7 +6,7 @@ import android.os.Handler;
 import android.os.Looper;
 import androidx.appcompat.app.AppCompatActivity;
 
-/** Écran d'ouverture (style YooSee) : logo + nom de l'app, puis code famille. */
+/** Écran d'ouverture : logo + nom de l'app, puis accueil. */
 public class SplashActivity extends AppCompatActivity {
 
     @Override
@@ -14,8 +14,7 @@ public class SplashActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_splash);
         new Handler(Looper.getMainLooper()).postDelayed(() -> {
-            // Le code famille est désormais demandé à CHAQUE ouverture.
-            startActivity(new Intent(this, LockActivity.class));
+            startActivity(new Intent(this, MainActivity.class));
             finish();
         }, 1400);
     }

@@ -14,7 +14,7 @@ import androidx.appcompat.app.AppCompatActivity;
 public class LockActivity extends AppCompatActivity {
 
     /** Le code famille — changez-le ici si besoin. */
-    public static final String CODE_FAMILLE = "zakia2026";
+    public static final String CODE_FAMILLE = "";
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {

@@ -83,23 +83,7 @@ public class ZakiaApp extends Application {
     public void onCreate() {
         super.onCreate();
         instance = this;
-        registerActivityLifecycleCallbacks(new ActivityLifecycleCallbacks() {
-            @Override public void onActivityCreated(Activity a, Bundle b) { }
-            @Override public void onActivityStarted(Activity a) { AppLock.onActivityStarted(); }
-            @Override public void onActivityResumed(Activity a) {
-                // Code famille exigé à chaque ouverture (et après 2 min en arrière-plan).
-                if (AppLock.needsCode() && !(a instanceof LockActivity) && !(a instanceof SplashActivity)) {
-                    Intent i = new Intent(a, LockActivity.class);
-                    i.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP);
-                    a.startActivity(i);
-                    a.finish();
-                }
-            }
-            @Override public void onActivityPaused(Activity a) { }
-            @Override public void onActivityStopped(Activity a) { AppLock.onActivityStopped(); }
-            @Override public void onActivitySaveInstanceState(Activity a, Bundle b) { }
-            @Override public void onActivityDestroyed(Activity a) { }
-        });
+        // Verrou code désactivé.
         // Relais live : uniquement sur le téléphone passerelle. Un 2e téléphone
         // « observateur » (réglage) ne pousse rien au site et ne le perturbe pas.
         if (new CameraStore(this).gatewayEnabled()) RelayPusher.start();
