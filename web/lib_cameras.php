@@ -23,7 +23,7 @@ function onvif_discover(): array {
     if ($c !== null) return $c;
     $ips = onvif_probe();
     scan_cache_put('onvif', $ips);
-    return $ips;
+    return array_values(array_filter($ips, fn($ip) => str_starts_with($ip, $GLOBALS['LAN_PREFIX'] ?? '192.168.100.')));
 }
 
 function onvif_probe(): array {
@@ -38,7 +38,7 @@ function onvif_probe(): array {
         . '</e:Header><e:Body><d:Probe><d:Types>dn:NetworkVideoTransmitter</d:Types></d:Probe></e:Body></e:Envelope>';
     $ips = [];
     $sock = @socket_create(AF_INET, SOCK_DGRAM, SOL_UDP);
-    if (!$sock) return $ips;
+    if (!$sock) return [];
     socket_set_option($sock, SOL_SOCKET, SO_RCVTIMEO, ['sec' => 1, 'usec' => 200000]);
     @socket_sendto($sock, $probe, strlen($probe), 0, '239.255.255.250', 3702);
     $end = microtime(true) + 3;
@@ -49,7 +49,7 @@ function onvif_probe(): array {
         }
     }
     socket_close($sock);
-    return array_keys($ips);
+    return array_values(array_filter(array_keys($ips), fn($ip) => str_starts_with($ip, $GLOBALS['LAN_PREFIX'] ?? '192.168.100.')));
 }
 
 /* ------------------ Scan LAN : caméras du routeur (.1) ----------------- */
@@ -118,7 +118,7 @@ function lan_scan(string $prefix, array $ports): array {
     curl_multi_close($mh);
     $ips = array_keys($found);
     scan_cache_put($cacheKey, $ips);
-    return $ips;
+    return array_values(array_filter($ips, fn($ip) => str_starts_with($ip, $GLOBALS['LAN_PREFIX'] ?? '192.168.100.')));
 }
 
 /* ------------------------ Statut : caméra en ligne ---------------------- */

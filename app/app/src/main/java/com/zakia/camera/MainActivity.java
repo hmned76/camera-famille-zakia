@@ -260,9 +260,6 @@ public class MainActivity extends AppCompatActivity {
         SdkBridge.searchLan(found -> runOnUiThread(() -> {
             boolean added = false;
             for (SdkBridge.Found f : found) {
-                // Ne pas ajouter les caméras YooSee/Gwell (UID numérique) :
-                // notre SDK ilnk ne peut pas les connecter.
-                if (f.uid.matches("\\d+")) continue;
                 boolean exists = false;
                 for (CameraStore.Cam c : store.list())
                     if (c.uid.equalsIgnoreCase(f.uid)) { exists = true; break; }
@@ -278,25 +275,24 @@ public class MainActivity extends AppCompatActivity {
             }
         }));
         // 2) caméras ONVIF branchées sur le routeur
-        // Désactivé pour éviter d'ajouter des caméras non compatibles (YooSee).
-        // OnvifDiscovery.discover(found -> runOnUiThread(() -> {
-        //     boolean added = false;
-        //     for (OnvifDiscovery.Found f : found) {
-        //         String uid = "ONVIF-" + f.ip;
-        //         boolean exists = false;
-        //         for (CameraStore.Cam c : store.list())
-        //             if (c.uid.equalsIgnoreCase(uid)) { exists = true; break; }
-        //         if (!exists) {
-        //             store.add(uid, "Caméra ONVIF " + f.ip);
-        //             added = true;
-        //         }
-        //         store.setOnline(uid, true);
-        //     }
-        //     if (added) {
-        //         adapter.reload();
-        //         android.widget.Toast.makeText(this, "Caméra ONVIF détectée sur le routeur", android.widget.Toast.LENGTH_SHORT).show();
-        //     }
-        // }));
+        OnvifDiscovery.discover(found -> runOnUiThread(() -> {
+            boolean added = false;
+            for (OnvifDiscovery.Found f : found) {
+                String uid = "ONVIF-" + f.ip;
+                boolean exists = false;
+                for (CameraStore.Cam c : store.list())
+                    if (c.uid.equalsIgnoreCase(uid)) { exists = true; break; }
+                if (!exists) {
+                    store.add(uid, "Caméra ONVIF " + f.ip);
+                    added = true;
+                }
+                store.setOnline(uid, true);
+            }
+            if (added) {
+                adapter.reload();
+                android.widget.Toast.makeText(this, "Caméra ONVIF détectée sur le routeur", android.widget.Toast.LENGTH_SHORT).show();
+            }
+        }));
         // 3) n'importe quelle caméra reliée au routeur maison (192.168.100.x),
         //    même si elle ne répond ni au P2P ni à l'ONVIF multicast
         LanScanner.scan(found -> runOnUiThread(() -> {
@@ -351,22 +347,6 @@ public class MainActivity extends AppCompatActivity {
     private void updateCount() {
         int n = store.list().size();
         if (tvCount != null) tvCount.setText("Caméras : " + n);
-    }
-
-    /** Libellé lisible du dernier code d'état P2P (pour diagnostiquer une caméra rouge). */
-    static String statusLabel(int code) {
-        switch (code) {
-            case 3: return "ID incompatible";
-            case 4: return "hors ligne";
-            case 7: return "délai dépassé";
-            case 11: return "mot de passe refusé";
-            case 16: return "non connecté";
-            case 25: return "mot de passe à sécuriser";
-            case -997: return "UID vide";
-            case -998: return "SDK non prêt";
-            case -999: return null;
-            default: return code > 0 ? "état " + code : null;
-        }
     }
 
     /** Caméras déjà connues (récupérées de l'historique YSxLite du téléphone). */
@@ -443,14 +423,8 @@ public class MainActivity extends AppCompatActivity {
         @Override public void onBindViewHolder(@NonNull CamHolder h, int pos) {
             CameraStore.Cam c = cams.get(pos);
             h.name.setText(c.name);
-            boolean online = store.isOnline(c.uid);
-            if (!online && CameraStore.isP2pUid(c.uid)) {
-                String lab = statusLabel(StatusBridge.lastStatus(c.uid));
-                h.uid.setText(lab == null ? c.uid : c.uid + " · " + lab);
-            } else {
-                h.uid.setText(c.uid);
-            }
-            h.led.setBackgroundResource(online ? R.drawable.led_green : R.drawable.led_red);
+            h.uid.setText(c.uid);
+            h.led.setBackgroundResource(store.isOnline(c.uid) ? R.drawable.led_green : R.drawable.led_red);
             // dernière image de la caméra (vignette de l'accueil)
             android.graphics.Bitmap t = thumbs.get(c.uid.toUpperCase());
             if (t != null) {

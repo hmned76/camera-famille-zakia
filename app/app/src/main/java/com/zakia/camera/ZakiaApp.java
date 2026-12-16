@@ -46,17 +46,6 @@ public class ZakiaApp extends Application {
     private static final java.util.List<SdkEventListener> listeners = new java.util.ArrayList<>();
 
     public static void addListener(SdkEventListener l) { synchronized (listeners) { listeners.add(l); } }
-
-    /** Callbacks P2P applicatifs (comme MyApp.mP2PAppCallBack dans YSxLite). */
-    private static final java.util.Set<com.ilnk.callback.SimpleIpcLibCallBack> p2pAppCallBacks =
-            new java.util.concurrent.ConcurrentSkipListSet<>();
-    public static void addP2PAppCallBack(com.ilnk.callback.SimpleIpcLibCallBack cb) {
-        if (cb != null) synchronized (p2pAppCallBacks) { p2pAppCallBacks.add(cb); }
-    }
-    public static void removeP2PAppCallBack(com.ilnk.callback.SimpleIpcLibCallBack cb) {
-        synchronized (p2pAppCallBacks) { p2pAppCallBacks.remove(cb); }
-    }
-
     public static void removeListener(SdkEventListener l) { synchronized (listeners) { listeners.remove(l); } }
     private static void fireEvent(String devId, int session, int type, byte[] buf, int len) {
         synchronized (listeners) { for (SdkEventListener l : listeners) { try { l.onEvent(devId, session, type, buf, len); } catch (Throwable ignored) {} } }
@@ -83,7 +72,17 @@ public class ZakiaApp extends Application {
     public void onCreate() {
         super.onCreate();
         instance = this;
-        // Verrou code désactivé.
+        registerActivityLifecycleCallbacks(new ActivityLifecycleCallbacks() {
+            @Override public void onActivityCreated(Activity a, Bundle b) { }
+            @Override public void onActivityStarted(Activity a) { AppLock.onActivityStarted(); }
+            @Override public void onActivityResumed(Activity a) {
+                // Pas de code : ouverture libre.
+            }
+            @Override public void onActivityPaused(Activity a) { }
+            @Override public void onActivityStopped(Activity a) { AppLock.onActivityStopped(); }
+            @Override public void onActivitySaveInstanceState(Activity a, Bundle b) { }
+            @Override public void onActivityDestroyed(Activity a) { }
+        });
         // Relais live : uniquement sur le téléphone passerelle. Un 2e téléphone
         // « observateur » (réglage) ne pousse rien au site et ne le perturbe pas.
         if (new CameraStore(this).gatewayEnabled()) RelayPusher.start();
@@ -253,11 +252,6 @@ public class ZakiaApp extends Application {
 
     public void iLnk_LiveVideo(String devId, int a, int session, byte[] buf, int b, int c, int d, int e, int f, int g) {
         if (buf != null) vidLog(1, "LiveVideo", buf.length);
-        synchronized (p2pAppCallBacks) {
-            for (com.ilnk.callback.SimpleIpcLibCallBack cb : p2pAppCallBacks) {
-                try { cb.iLnk_LiveVideo(devId, a, session, buf, b, c, d, e, f, g); } catch (Throwable ignored) {}
-            }
-        }
     }
 
     public void iLnk_H26xVideo(String devId, int a, int session, byte[] buf, int b, int c, int d) {

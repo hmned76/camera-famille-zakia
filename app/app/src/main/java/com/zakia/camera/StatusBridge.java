@@ -21,64 +21,6 @@ public final class StatusBridge {
 
     public interface CheckCallback { void onDone(String uid, boolean online, int status); }
 
-    /** Dernier code d'état connu pour une caméra (-999 si inconnu). */
-    public static int lastStatus(String uid) {
-        if (uid == null) return -999;
-        Integer v = statuses.get(uid.toUpperCase());
-        return v == null ? -999 : v;
-    }
-
-    /** ID « legacy » 100 % numérique (Yoosee/Gwell, ex. 19596003). */
-    private static boolean isLegacyNumeric(String uid) {
-        if (uid == null || uid.isEmpty()) return false;
-        for (int i = 0; i < uid.length(); i++) {
-            if (!Character.isDigit(uid.charAt(i))) return false;
-        }
-        return true;
-    }
-
-    /** Mots de passe à essayer. Les caméras à ID numérique (Yoosee) n'utilisent pas
-     *  « admin » : on essaie « 123 » (défaut Yoosee), puis « admin », puis vide. */
-    private static List<String> passwordCandidates(String uid) {
-        List<String> p = new ArrayList<>();
-        if (isLegacyNumeric(uid)) {
-            p.add("123");
-            p.add("admin");
-            p.add("");
-        } else {
-            p.add(IlnkConstant.DEFAULT_DEV_PWD);
-        }
-        return p;
-    }
-
-    /** Renseigne IP + MAC : DevConnectEx1 refuse de se connecter si la MAC est nulle. */
-    public static void fillNetwork(IlnkDevice d, String uid) {
-        try {
-            SdkBridge.Found f = SdkBridge.findFor(uid);
-            if (f != null) {
-                if (f.ip != null && !f.ip.isEmpty()) d.setIpAddr(f.ip);
-                if (f.mac != null && !f.mac.isEmpty()) d.setMacAddr(f.mac);
-            }
-        } catch (Throwable ignored) { }
-    }
-
-    /** Applique un mot de passe et force le gestionnaire à retenter la session. */
-    private static void applyPassword(String uid, String pwd) {
-        try {
-            if (ZakiaApp.nodesMgr == null) return;
-            IlnkDevice d = ZakiaApp.nodesMgr.gDeviceGet(0, uid, 0);
-            if (d != null) {
-                d.setStatus(-1);
-                d.setSit(-1);
-                d.setPwd(pwd);
-                d.setAutoConn(5);
-                fillNetwork(d, uid);
-                ZakiaApp.nodesMgr.gDevListUpdateOne(d);
-            }
-            ZakiaApp.nodesMgr.nodeChkAtOnce();
-        } catch (Throwable ignored) { }
-    }
-
     /** Appelé par le callback natif. On mémorise le statut ET le numéro de session.
      *  Miroir du modèle UI d'YSxLite (UpdateDevStatus) : le gestionnaire garde son
      *  propre cycle, notre copie sert aux LED et au Live. */
@@ -107,6 +49,11 @@ public final class StatusBridge {
         return 0;
     }
 
+    /** Test de connexion — MÉCANIQUE YSxLite stricte :
+     *  YSxLite ne fait JAMAIS de DevConnect manuel depuis l'interface. Elle enregistre
+     *  la caméra dans IlnkP2pNodesMgr (mot de passe « admin », autoConn=5) : c'est le
+     *  gestionnaire qui ouvre la session et la maintient (reconnexion auto, même en 4G
+     *  via le relais). On attend l'événement de session, sans jamais déconnecter. */
     /** Reconnexion complète : efface le statut cached (session morte → statut 10
      *  périmé) et relance le cycle du gestionnaire, comme YSxLite qui rétablit
      *  ses sessions via thSessionReStartEx quand elles tombent. */
@@ -121,9 +68,8 @@ public final class StatusBridge {
                 if (d != null) {
                     d.setStatus(-1);        // forcer le gestionnaire à reconnecter
                     d.setSit(-1);
-                    d.setPwd(passwordCandidates(uid).get(0));
+                    d.setPwd(IlnkConstant.DEFAULT_DEV_PWD);
                     d.setAutoConn(5);
-                    fillNetwork(d, uid);
                     ZakiaApp.nodesMgr.gDevListUpdateOne(d);
                 }
                 ZakiaApp.nodesMgr.nodeChkAtOnce();
@@ -151,30 +97,18 @@ public final class StatusBridge {
                 if (!ZakiaApp.isSdkReady()) { finalStatus = -998; return; }
                 if (ZakiaApp.nodesMgr == null) { finalStatus = -996; return; }
 
-                List<String> pwds = passwordCandidates(uid);
-                boolean legacy = isLegacyNumeric(uid);
-
                 // 1) enregistrer la caméra : le gestionnaire ouvre la session LUI-MÊME
                 //    (gDevlistAddDev → thSessionStartEx → DevConnect interne)
-                IlnkDevice dev = IlnkUtils.buildDevice(uid, uid, pwds.get(0));
+                IlnkDevice dev = IlnkUtils.buildDevice(uid, uid, IlnkConstant.DEFAULT_DEV_PWD);
                 if (dev == null) {
-                    // ID numérique legacy (Yoosee/Gwell, ex. 19596003) : buildDevice
-                    // passe par formatP2pID qui le refuse. On construit l'appareil
-                    // à la main pour que le gestionnaire tente quand même la session.
-                    dev = new IlnkDevice();
-                    dev.setDevId(uid);
-                    dev.setDevName(uid);
-                    dev.setUser(IlnkConstant.DEFAULT_DEV_USR);
-                    dev.setPwd(pwds.get(0));
+                    return; // ID non-PTZD : ignoré
                 }
                 dev.setAutoConn(5);
-                fillNetwork(dev, uid);
                 if (!ZakiaApp.nodesMgr.gDevlistAddDev(dev)) {
                     IlnkDevice existingDev = ZakiaApp.nodesMgr.gDeviceGet(0, uid, 0);
                     if (existingDev != null) {
-                        existingDev.setPwd(pwds.get(0));
+                        existingDev.setPwd(IlnkConstant.DEFAULT_DEV_PWD);
                         existingDev.setAutoConn(5);
-                        fillNetwork(existingDev, uid);
                         ZakiaApp.nodesMgr.gDevListUpdateOne(existingDev);
                     }
                 }
@@ -182,41 +116,17 @@ public final class StatusBridge {
                 // 2) forcer un cycle de vérification immédiat (comme nodeChkAtOnce d'YSxLite)
                 try { ZakiaApp.nodesMgr.nodeChkAtOnce(); } catch (Throwable ignored) { }
 
-                // 3) attendre l'événement de session. Pour les caméras Yoosee à ID
-                //    numérique, plusieurs mots de passe sont essayés automatiquement.
-                long now = System.currentTimeMillis();
-                long end = now + (legacy ? 80000 : 60000);
-                long phaseEnd = now + (legacy ? 16000 : 60000);
-                int pi = 0;
+                // 3) attendre l'événement de session — le relais 4G peut être lent :
+                //    YSxLite laisse le gestionnaire réessayer sans couper. On patiente
+                //    jusqu'à 60 s en sortant dès que ça passe à 10.
+                long end = System.currentTimeMillis() + 60000;
                 while (System.currentTimeMillis() < end) {
                     Integer s = statuses.get(key);
                     if (s != null) {
                         finalStatus = s;
-                        if (s == 10) break;                 // authentifié → en ligne
-                        if (s == 3 || s == 4) break;         // ID invalide / hors ligne
-                        if (s == 11) {                       // mauvais mot de passe
-                            if (pi < pwds.size() - 1) {
-                                pi++;
-                                statuses.remove(key);
-                                applyPassword(uid, pwds.get(pi));
-                                phaseEnd = System.currentTimeMillis() + 16000;
-                                continue;
-                            }
-                            break;
-                        }
+                        if (s == 10) break;
                     }
-                    if (System.currentTimeMillis() > phaseEnd) {
-                        if (pi < pwds.size() - 1) {
-                            pi++;
-                            statuses.remove(key);
-                            applyPassword(uid, pwds.get(pi));
-                            phaseEnd = System.currentTimeMillis() + 16000;
-                            continue;
-                        }
-                        if (!legacy) continue;               // laisser le temps au relais
-                        break;
-                    }
-                    Thread.sleep(1000);
+                    Thread.sleep(1500);
                 }
                 Log.i(TAG, "statut final " + uid + " = " + finalStatus);
             } catch (Throwable t) {
