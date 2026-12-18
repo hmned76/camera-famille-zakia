@@ -261,7 +261,10 @@ public class MainActivity extends AppCompatActivity {
         SdkBridge.searchLan(found -> runOnUiThread(() -> {
             boolean added = false;
             for (SdkBridge.Found f : found) {
-                if (f.uid == null || f.uid.matches("\\d+")) continue; // Yoosee/Gwell ignorée
+                // v4.8 : SEPT les 2 PTZD de la famille. Interdit aux autres UID
+                // (Yoosee numérique, PTZD inconnu...) de créer une tuile fantôme.
+                String u = f.uid == null ? "" : f.uid.trim().toUpperCase(java.util.Locale.ROOT);
+                if (!u.equals("PTZD156189HOKOU") && !u.equals("PTZD157159LZYDD")) continue;
                 boolean exists = false;
                 for (CameraStore.Cam c : store.list())
                     if (c.uid.equalsIgnoreCase(f.uid)) { exists = true; break; }
@@ -280,26 +283,9 @@ public class MainActivity extends AppCompatActivity {
         // Découverte ONVIF désactivée dans l'app : elle ajoutait des caméras
         // inconnues (ex. 100.x) qui perturbaient la liste. Seules les 2 PTZD restent.
         // OnvifDiscovery.discover(found -> runOnUiThread(() -> { ... }));
-        // 3) n'importe quelle caméra reliée au routeur maison (192.168.100.x),
-        //    même si elle ne répond ni au P2P ni à l'ONVIF multicast
-        LanScanner.scan(found -> runOnUiThread(() -> {
-            boolean added = false;
-            for (String ip : found) {
-                String uid = "LAN-" + ip;
-                boolean exists = false;
-                for (CameraStore.Cam c : store.list())
-                    if (c.uid.equalsIgnoreCase(uid)) { exists = true; break; }
-                if (!exists) {
-                    store.add(uid, "Caméra " + ip);
-                    added = true;
-                }
-                store.setOnline(uid, true);
-            }
-            if (added) {
-                adapter.reload();
-                android.widget.Toast.makeText(this, "Caméra détectée sur le réseau (routeur .1)", android.widget.Toast.LENGTH_SHORT).show();
-            }
-        }));
+        // 3) Scan LAN désactivé : il ajoutait le serveur, le téléphone et le Pi-hole
+        //    comme caméras. Seules les 2 PTZD sont autorisées (voir filtre ci-dessus).
+        // LanScanner.scan(...);
     }
 
     /** LED : vert si la caméra répond via P2P (fonctionne aussi en 5G), sinon vert sur LAN, sinon rouge. */
@@ -349,8 +335,7 @@ public class MainActivity extends AppCompatActivity {
         // tuiles ONVIF/LAN et l'ancienne caméra numérique Yoosee restées en mémoire.
         for (CameraStore.Cam c : new java.util.ArrayList<>(store.list())) {
             String u = c.uid == null ? "" : c.uid.trim().toUpperCase(java.util.Locale.ROOT);
-            boolean ptzd = u.matches("[A-Z][A-Z0-9]+") && !u.matches("\\d+")
-                    && !u.startsWith("ONVIF-") && !u.startsWith("LAN-");
+            boolean ptzd = u.equals("PTZD156189HOKOU") || u.equals("PTZD157159LZYDD");
             if (!ptzd) { store.remove(c.uid); continue; }
             // Alignement avec le dossier Nextcloud « salle  TV » (2 espaces)
             if ("PTZD157159LZYDD".equals(u) && c.name != null

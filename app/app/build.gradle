@@ -20,8 +20,8 @@ android {
         applicationId "com.zakia.camera"
         minSdk 24
         targetSdk 34
-        versionCode 29
-        versionName "4.7"
+        versionCode 30
+        versionName "4.8"
         buildConfigField "String", "NC_DEFAULT_USER", "\"${localProps.getProperty('nc.default.user', 'serveur-mned')}\""
         buildConfigField "String", "NC_DEFAULT_PASS", "\"${localProps.getProperty('nc.default.pass', '')}\""
     }

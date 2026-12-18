@@ -97,7 +97,8 @@ public class CameraStore {
     public String ncPass() { return prefs.getString(KEY_NC_PASS, ""); }
 
     // --- Enregistrement sur mouvement ---
-    public boolean motionEnabled() { return prefs.getBoolean("motion_enabled", false); }
+    /** v4.8 : activée par défaut (sauvegarde sur mouvement demandée par l'utilisateur). */
+    public boolean motionEnabled() { return prefs.getBoolean("motion_enabled", true); }
     public void setMotionEnabled(boolean on) {
         prefs.edit().putBoolean("motion_enabled", on).apply();
     }

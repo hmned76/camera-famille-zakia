@@ -50,9 +50,10 @@ public class LiveActivity extends AppCompatActivity {
      *  disponibles mais ne sont plus activés automatiquement. */
     private static final boolean ENABLE_AUDIO_CAP = false;
     private static final boolean ENABLE_AUDIO_SPEAKER = false;
-    /** Le SDK accepte les commandes audio UNIQUEMENT une fois le flux MJPEG
-     *  établi. Envoyées au démarrage, elles coupaient l'application. */
-    private static final boolean AUDIO_AFTER_STREAM = true;
+    /** Désactivé : même après la première image, (1,3,1)/(1,2,1) font couper
+     *  le flux de « salle TV ». On privilégie l'image stable ; le son sera
+     *  réactivé seulement quand un chemin SDK sûr sera trouvé. */
+    private static final boolean AUDIO_AFTER_STREAM = false;
     private int qualityIndex = 1; // HD par défaut
 
     private String uid, name;
@@ -613,50 +614,30 @@ public class LiveActivity extends AppCompatActivity {
         videoKeeper = new Thread(() -> {
             int lastCount = -1;
             int quietRounds = 0;
-            int stallCount = 0;
             while (connected && !isFinishing() && !isDestroyed()) {
                 int now = framesReceived;
                 if (now != lastCount) {
                     // le flux coule
                     lastCount = now;
                     quietRounds = 0;
-                    stallCount = 0;
                 } else {
                     quietRounds++;
-                    if (quietRounds >= 3) { // ~9 s sans nouvelle trame (patience : le MJPEG peut avoir des trous)
+                    if (quietRounds >= 3) { // ~9 s sans nouvelle trame
                         quietRounds = 0;
-                        stallCount++;
-                        if (stallCount >= 2) {
-                            // deux blocages d'affilée → la session elle-même est morte :
-                            // reconnexion complète (comme thSessionReStartEx d'YSxLite)
-                            Log.w(TAG, "Flux mort (" + now + " trames) → RECONNEXION de la session");
-                            runOnUiThread(() -> status("Reconnexion à la caméra..."));
-                            StatusBridge.recheck(uid, (u, online, code) -> runOnUiThread(() -> {
-                                if (!online) {
-                                    connected = false;
-                                    status("Caméra injoignable — réessaie plus tard");
-                                    return;
-                                }
-                                liveSit = -1; // nouveau sit possible après reconnexion
-                                streamSit = -1;
-                                initSequence();
-                                requestVideo();
-                            }));
-                            stallCount = 0;
-                        } else {
-                            // simple trou dans le flux : renvoyer SEULEMENT la commande
-                            // vidéo (jamais l'init complète — elle perturbe le flux,
-                            // YSxLite ne renvoie que cmdVideoCtrl dans onVideoLost)
-                            Log.w(TAG, "Flux muet (trames=" + now + ", sit=" + sessionOf()
-                                    + ") → commande vidéo seule");
-                            requestVideo();
-                        }
+                        // v4.8 : UNIQUEMENT la commande vidéo (jamais l'init
+                        // complète ni de reconnexion P2P : c'est ce qui faisait
+                        // couper « salle TV »). C'est la méthode YSxLite
+                        // onVideoLost : commanders le flux, rien d'autre.
+                        Log.w(TAG, "Flux muet (trames=" + now + ", sit=" + sessionOf()
+                                + ") → commande vidéo seule");
+                        CrashReporter.mark("Live: flux muet - commande video seule");
+                        requestVideo();
                     }
                 }
                 try { Thread.sleep(3000); } catch (InterruptedException e) { return; }
             }
         }, "zakia-video-keeper");
-        if (!SAFE_VIDEO) videoKeeper.start();
+        videoKeeper.start();
         if (!SAFE_VIDEO) initSequence();
         CrashReporter.mark("Live: demande du flux (sans audio natif)");
         requestVideo();
