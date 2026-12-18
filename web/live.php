@@ -195,6 +195,12 @@ if (MODE === 'stream') {
 function startStillMode() {
   const img = document.getElementById('live');
   if (!img || !CAM) return;
+  // Signaler IMMÉDIATEMENT au téléphone qu'une personne regarde : sans ce
+  // « watch », le relais considère que personne ne regarde et n'envoie rien.
+  const watch = () => fetch('relay.php?action=watch&cam=' + encodeURIComponent(CAM),
+                            { cache: 'no-store' }).catch(() => {});
+  watch();
+  setInterval(watch, 5000);
   const base = 'relay.php?action=still&cam=' + encodeURIComponent(CAM);
   const conn = navigator.connection || navigator.mozConnection || navigator.webkitConnection || {};
   const slowNet = conn.saveData === true || /(^|-)2g$|(^|-)3g$/.test(String(conn.effectiveType || ''));
@@ -274,7 +280,7 @@ function setPhoneState(online) {
     el.classList.toggle('offline', online === false);
     el.textContent = online === true
       ? '✅ Téléphone connecté — les commandes sont actives.'
-      : '⚠️ App non à jour sur le téléphone : installe l’APK v4.6 (lien sur l’accueil). '
+      : '⚠️ App non à jour sur le téléphone : installe l’APK v4.7 (lien sur l’accueil). '
         + 'Les boutons Lampe / Position / Parler sont désactivés tant que l’app n’est pas ouverte.';
   }
   document.querySelectorAll('.needs-phone').forEach(b => b.classList.toggle('off', online === false));
@@ -294,7 +300,7 @@ setInterval(checkPhone, 4000);
 function sendCmd(c) {
   if (!CAM) return;
   if (phoneOnline === false) {
-    cmdStatus('⚠️ Impossible : l’app du téléphone n’est pas à jour (installe l’APK v4.6).');
+    cmdStatus('⚠️ Impossible : l’app du téléphone n’est pas à jour (installe l’APK v4.7).');
     return;
   }
   const url = 'relay.php?action=cmd&cam=' + encodeURIComponent(CAM)
@@ -430,7 +436,7 @@ async function startTalk(ev) {
   if (ev) ev.preventDefault();
   if (talkRec) return;
   if (phoneOnline === false) {
-    cmdStatus('⚠️ Installe l’APK v4.6 sur le téléphone pour pouvoir parler.');
+    cmdStatus('⚠️ Installe l’APK v4.7 sur le téléphone pour pouvoir parler.');
     return;
   }
   const btn = document.getElementById('btnTalk');

@@ -50,6 +50,9 @@ public class LiveActivity extends AppCompatActivity {
      *  disponibles mais ne sont plus activés automatiquement. */
     private static final boolean ENABLE_AUDIO_CAP = false;
     private static final boolean ENABLE_AUDIO_SPEAKER = false;
+    /** Le SDK accepte les commandes audio UNIQUEMENT une fois le flux MJPEG
+     *  établi. Envoyées au démarrage, elles coupaient l'application. */
+    private static final boolean AUDIO_AFTER_STREAM = true;
     private int qualityIndex = 1; // HD par défaut
 
     private String uid, name;
@@ -356,6 +359,32 @@ public class LiveActivity extends AppCompatActivity {
         }, "zakia-audio-cap").start();
     }
 
+    /** Active micro + haut-parleur APRÈS la première trame : le session id est
+     *  alors valide. On n'envoie PAS (1,9,1) (capacité) : c'est elle qui a fait
+     *  planter le SDK quand elle partait au démarrage. */
+    private void enableAudioAfterStream() {
+        new Thread(() -> {
+            try {
+                Thread.sleep(800);
+                int sit = sessionOf();
+                if (sit < 0) return; // jamais de session 0 bidon
+                CrashReporter.mark("Live: son apres flux - micro");
+                IntegerBean mic = new IntegerBean();
+                mic.setValue(1);
+                IlnkApiMgr.AsynCmdSend(uid, sit, 1, 3, mic);
+                Thread.sleep(250);
+                CrashReporter.mark("Live: son apres flux - HP");
+                IntegerBean spk = new IntegerBean();
+                spk.setValue(1);
+                IlnkApiMgr.AsynCmdSend(uid, sit, 1, 2, spk);
+                speakerOn = true;
+                CrashReporter.mark("Live: son actif apres flux");
+            } catch (Throwable t) {
+                Log.e(TAG, "Son apres flux impossible", t);
+            }
+        }, "zakia-audio-stream").start();
+    }
+
     /** Haut-parleur / micro : le SDK natif gère l'audio une fois la commande envoyée. */
     private void cmdAudio(boolean on) {
         CrashReporter.mark("Live: bouton haut-parleur " + (on ? "ON" : "OFF"));
@@ -571,6 +600,7 @@ public class LiveActivity extends AppCompatActivity {
                             + " sit=" + sessionOf());
                     CrashReporter.mark("Live: 1ere image MJPEG recue");
                     runOnUiThread(() -> status(""));
+                    if (AUDIO_AFTER_STREAM) enableAudioAfterStream();
                 }
                 mjpgFrames++;
                 lastBitmap = bmp;
