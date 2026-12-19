@@ -50,10 +50,11 @@ public class LiveActivity extends AppCompatActivity {
      *  disponibles mais ne sont plus activés automatiquement. */
     private static final boolean ENABLE_AUDIO_CAP = false;
     private static final boolean ENABLE_AUDIO_SPEAKER = false;
-    /** Désactivé : même après la première image, (1,3,1)/(1,2,1) font couper
-     *  le flux de « salle TV ». On privilégie l'image stable ; le son sera
-     *  réactivé seulement quand un chemin SDK sûr sera trouvé. */
-    private static final boolean AUDIO_AFTER_STREAM = false;
+    /** v4.9 : son OPTIONNEL. Quand l'utilisateur l'active dans les réglages,
+     *  on demande les paramètres audio PUE suivi de PEER_AUDIO_CTRL, puis on
+     *  lit les trames type 6 avec AudioTrack (CameraAudio). Jamais (1,9,1),
+     *  jamais le micro automatique : c'était la cause des coupures. */
+    private boolean soundEnabled = false;
     private int qualityIndex = 1; // HD par défaut
 
     private String uid, name;
@@ -103,6 +104,7 @@ public class LiveActivity extends AppCompatActivity {
         uid = getIntent().getStringExtra("uid");
         name = getIntent().getStringExtra("name");
         store = new CameraStore(this);
+        soundEnabled = store.soundEnabled();
         TextView title = findViewById(R.id.tv_title);
         title.setText(name != null ? name : (uid != null ? uid : "Live"));
         tvStatus = findViewById(R.id.tv_status);
@@ -360,28 +362,29 @@ public class LiveActivity extends AppCompatActivity {
         }, "zakia-audio-cap").start();
     }
 
-    /** Active micro + haut-parleur APRÈS la première trame : le session id est
-     *  alors valide. On n'envoie PAS (1,9,1) (capacité) : c'est elle qui a fait
-     *  planter le SDK quand elle partait au démarrage. */
+    /** Active le flux audio de la caméra APRÈS la première image, uniquement
+     *  si l'utilisateur a coché « Son de la caméra » dans les réglages.
+     *  Séquence sûre : PEER_AUDIO_PARAM_GET (7) puis PEER_AUDIO_CTRL (2).
+     *  On ne touche NI au micro (3) NI à l'état local (9) : ces deux commandes
+     *  faisaient couper le flux de « salle TV ». */
     private void enableAudioAfterStream() {
         new Thread(() -> {
             try {
-                Thread.sleep(800);
+                Thread.sleep(600);
                 int sit = sessionOf();
                 if (sit < 0) return; // jamais de session 0 bidon
-                CrashReporter.mark("Live: son apres flux - micro");
-                IntegerBean mic = new IntegerBean();
-                mic.setValue(1);
-                IlnkApiMgr.AsynCmdSend(uid, sit, 1, 3, mic);
-                Thread.sleep(250);
-                CrashReporter.mark("Live: son apres flux - HP");
+                CrashReporter.mark("Live: son optionnel - params audio");
+                IlnkApiMgr.AsynCmdSend(uid, sit, 1, 7, null);
+                Thread.sleep(350);
+                CrashReporter.mark("Live: son optionnel - coupure flux audio");
                 IntegerBean spk = new IntegerBean();
                 spk.setValue(1);
                 IlnkApiMgr.AsynCmdSend(uid, sit, 1, 2, spk);
+                CameraAudio.enabled = true;
                 speakerOn = true;
-                CrashReporter.mark("Live: son actif apres flux");
+                CrashReporter.mark("Live: son optionnel actif (trames type 6)");
             } catch (Throwable t) {
-                Log.e(TAG, "Son apres flux impossible", t);
+                Log.e(TAG, "Son optionnel impossible", t);
             }
         }, "zakia-audio-stream").start();
     }
@@ -601,7 +604,7 @@ public class LiveActivity extends AppCompatActivity {
                             + " sit=" + sessionOf());
                     CrashReporter.mark("Live: 1ere image MJPEG recue");
                     runOnUiThread(() -> status(""));
-                    if (AUDIO_AFTER_STREAM) enableAudioAfterStream();
+                    if (soundEnabled) enableAudioAfterStream();
                 }
                 mjpgFrames++;
                 lastBitmap = bmp;
@@ -716,6 +719,7 @@ public class LiveActivity extends AppCompatActivity {
     protected void onDestroy() {
         SiteCommands.unregister(name, siteCmdHandler);
         TalkPlayer.stop();
+        CameraAudio.stop(); // ne jamais laisser le son de la caméra en arrière-plan
         super.onDestroy();
         MotionRecorderService.suspendedUid = null; // le service reprend sa surveillance
         if (videoListener != null) ZakiaApp.removeVideoListener(videoListener);

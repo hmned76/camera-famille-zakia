@@ -103,6 +103,12 @@ public class CameraStore {
         prefs.edit().putBoolean("motion_enabled", on).apply();
     }
 
+    /** Son de la caméra via le flux audio du SDK (expérimental, désactivé par défaut). */
+    public boolean soundEnabled() { return prefs.getBoolean("sound_enabled", false); }
+    public void setSoundEnabled(boolean on) {
+        prefs.edit().putBoolean("sound_enabled", on).apply();
+    }
+
     // --- Passerelle du site (un seul téléphone doit envoyer le direct) ---
     /** true par défaut : ce téléphone alimente le site (relais + surveillance). */
     public boolean gatewayEnabled() { return prefs.getBoolean("gateway_enabled", true); }

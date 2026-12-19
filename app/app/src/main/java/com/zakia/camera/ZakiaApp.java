@@ -280,6 +280,11 @@ public class ZakiaApp extends Application {
         // Types du SDK (IlnkConstant$CbDataType) : 0=H264, 1=YUV420P, 2=MJPG, 3=H265,
         // 4/5=lecture distante/locale, 6=audio, 255=custom
         vidDataType(c, d);
+        if (c == 6 && buf != null && d > 0) {
+            // Type 6 = audio brut de la caméra. On le joue nous-mêmes avec
+            // AudioTrack : aucune commande SDK audio dangereuse nécessaire.
+            CameraAudio.feed(buf, d);
+        }
         if (c == 0 && buf != null && d > 0) {
             // YSxLite transmet le premier entier natif comme session/sit dans CB_LiveH264.
             notifyVideo(devId, a, buf, d, g, e);

@@ -273,8 +273,8 @@ if ($authed) {
   </div>
 
   <div class="card">
-    <b>📲 Application Android (version 4.8 — assistant d’ajout de caméra comme YSxLite, 2 caméras stables, sauvegarde Nextcloud réparée)</b>
-    <a class="tag" href="apk/camera-zakia-v4.8.apk">⬇ Télécharger l'APK v4.8 (lampe, position, micro, sauvegarde)</a>
+    <b>📲 Application Android (version 4.9 — assistant d’ajout de caméra comme YSxLite, 2 caméras stables, sauvegarde Nextcloud réparée)</b>
+    <a class="tag" href="apk/camera-zakia-v4.9.apk">⬇ Télécharger l'APK v4.9 (lampe, position, micro, sauvegarde)</a>
     <p class="muted" style="margin:8px 0;font-size:13px">Lampe : appui simple. Vision nuit (IR) : appui long sur le bouton lampe.</p>
     <p class="muted" style="margin:8px 0;font-size:13px">➕ Ajout de caméra : bouton « + Ajouter » → assistant Wi-Fi (Wi-Fi caméra → détection → Wi-Fi maison → nom).</p>
     <p class="muted" style="margin:8px 0;font-size:13px">📱 Un 2e téléphone (frère) peut installer l'APK : dans Réglages, désactive « passerelle principale » pour ne pas perturber le direct de la maison.</p>

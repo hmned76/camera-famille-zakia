@@ -81,6 +81,17 @@ public class SettingsActivity extends AppCompatActivity {
             }
         });
 
+        // Son optionnel : lit les trames audio type 6 avec AudioTrack.
+        androidx.appcompat.widget.SwitchCompat swSound = findViewById(R.id.sw_sound);
+        if (swSound != null) {
+            swSound.setChecked(store.soundEnabled());
+            swSound.setOnCheckedChangeListener((btn, on) -> {
+                store.setSoundEnabled(on);
+                toast(on ? "Son activé (expérimental) — ouvre une caméra pour écouter"
+                         : "Son désactivé");
+            });
+        }
+
         // Enregistrement sur mouvement : démarre/arrête le service de surveillance
         sw.setChecked(store.motionEnabled());
         sw.setEnabled(store.gatewayEnabled());
