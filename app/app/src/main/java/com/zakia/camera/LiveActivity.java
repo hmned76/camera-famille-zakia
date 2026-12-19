@@ -533,7 +533,19 @@ public class LiveActivity extends AppCompatActivity {
         // Partage la session P2P de l'accueil : jamais de second DevConnect
         StatusBridge.check(uid, (checkedUid, online, code) -> runOnUiThread(() -> {
             if (isFinishing() || isDestroyed()) return;
+            CrashReporter.mark("Live: statut final " + uid + " = " + code);
             if (!online) {
+                // v5.2 : la 3e caméra (salon) est parfois annoncée « hors ligne »
+                // par le serveur P2P alors que son flux est disponible. On tente
+                // donc le flux en direct au lieu de bloquer sur le statut.
+                if ("PTZD140081SPMEP".equals(uid)) {
+                    connected = true;
+                    status("Connexion directe au salon…");
+                    MotionRecorderService.suspendedUid = uid;
+                    CrashReporter.mark("Live: salon - flux force malgre statut " + code);
+                    startVideo();
+                    return;
+                }
                 connected = false;
                 status("Caméra injoignable (état " + code + "). Vérifie le Wi‑Fi/4G et réessaie.");
                 return;
@@ -677,6 +689,13 @@ public class LiveActivity extends AppCompatActivity {
             try {
                 int sit = sessionOf();
                 if (sit < 0) sit = 0;
+                // v5.2 : pour le salon, le statut P2P n'arrive pas toujours. Un
+                // minimale demande d'état (0,17) force le SDK à ouvrir la session
+                // avant la commande de flux — sans audio, donc sans risque.
+                if ("PTZD140081SPMEP".equals(uid) && sit == 0) {
+                    IlnkApiMgr.AsynCmdSend(uid, 0, 0, 17, null);
+                    Thread.sleep(350);
+                }
                 IntegerBean stream = new IntegerBean();
                 // En mode sûr : commande minimale identique à la version stable v3.7.
                 stream.setValue(SAFE_VIDEO ? 1 : QUALITY_CODES[qualityIndex]);

@@ -119,7 +119,11 @@ public final class StatusBridge {
                 // 3) attendre l'événement de session — le relais 4G peut être lent :
                 //    YSxLite laisse le gestionnaire réessayer sans couper. On patiente
                 //    jusqu'à 60 s en sortant dès que ça passe à 10.
-                long end = System.currentTimeMillis() + 60000;
+                //    v5.2 : le salon (3e caméra) met parfois plus de 60 s à annoncer
+                //    son statut ; on laisse seulement 12 s avant de tenter le flux
+                //    directement dans LiveActivity (voir connectAndStartVideo).
+                boolean salon = "PTZD140081SPMEP".equalsIgnoreCase(uid);
+                long end = System.currentTimeMillis() + (salon ? 12000 : 60000);
                 while (System.currentTimeMillis() < end) {
                     Integer s = statuses.get(key);
                     if (s != null) {
