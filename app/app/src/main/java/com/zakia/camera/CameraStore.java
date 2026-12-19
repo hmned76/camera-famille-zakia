@@ -70,6 +70,12 @@ public class CameraStore {
         save(cams);
     }
 
+    public Cam findByUid(String uid) {
+        if (uid == null) return null;
+        for (Cam c : list()) if (uid.equalsIgnoreCase(c.uid)) return c;
+        return null;
+    }
+
     public void rename(String uid, String newName) {
         List<Cam> cams = list();
         for (Cam c : cams) if (c.uid.equalsIgnoreCase(uid)) { c.name = newName; break; }

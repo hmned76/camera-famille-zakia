@@ -91,7 +91,8 @@ $CODE_TTL = 600; // 10 minutes
 
 // --- Nextcloud (enregistrements des caméras) ---
 $NEXTCLOUD = [
-    'base' => 'http://192.168.100.199/nextcloud/remote.php/dav/files/serveur-mned/Camera/',
+    // Nextcloud est sur CETTE machine : 127.0.0.1 évite les changements d'IP DHCP.
+    'base' => 'http://127.0.0.1/nextcloud/remote.php/dav/files/serveur-mned/Camera/',
     'user' => 'serveur-mned',
     'pass' => '', // mot de passe d'application
 ];

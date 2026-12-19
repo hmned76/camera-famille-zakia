@@ -264,7 +264,8 @@ public class MainActivity extends AppCompatActivity {
                 // v4.8 : SEPT les 2 PTZD de la famille. Interdit aux autres UID
                 // (Yoosee numérique, PTZD inconnu...) de créer une tuile fantôme.
                 String u = f.uid == null ? "" : f.uid.trim().toUpperCase(java.util.Locale.ROOT);
-                if (!u.equals("PTZD156189HOKOU") && !u.equals("PTZD157159LZYDD")) continue;
+                if (!u.equals("PTZD156189HOKOU") && !u.equals("PTZD157159LZYDD")
+                        && !u.equals("PTZD140081SPMEP")) continue;
                 boolean exists = false;
                 for (CameraStore.Cam c : store.list())
                     if (c.uid.equalsIgnoreCase(f.uid)) { exists = true; break; }
@@ -335,7 +336,8 @@ public class MainActivity extends AppCompatActivity {
         // tuiles ONVIF/LAN et l'ancienne caméra numérique Yoosee restées en mémoire.
         for (CameraStore.Cam c : new java.util.ArrayList<>(store.list())) {
             String u = c.uid == null ? "" : c.uid.trim().toUpperCase(java.util.Locale.ROOT);
-            boolean ptzd = u.equals("PTZD156189HOKOU") || u.equals("PTZD157159LZYDD");
+            boolean ptzd = u.equals("PTZD156189HOKOU") || u.equals("PTZD157159LZYDD")
+                    || u.equals("PTZD140081SPMEP");
             if (!ptzd) { store.remove(c.uid); continue; }
             // Alignement avec le dossier Nextcloud « salle  TV » (2 espaces)
             if ("PTZD157159LZYDD".equals(u) && c.name != null
@@ -343,10 +345,15 @@ public class MainActivity extends AppCompatActivity {
                 store.rename(c.uid, "salle  TV");
             }
         }
-        if (!store.list().isEmpty()) return;
-        // Noms alignés sur les dossiers Nextcloud (sauvegarde + site).
-        store.add("PTZD156189HOKOU", "cuisine");
-        store.add("PTZD157159LZYDD", "salle  TV");
+        // v5.0 : ajoute les caméras manquantes MÊME si l'app avait déjà une
+        // liste (sinon la 3ᵉ restait invisible après une mise à jour).
+        com.zakia.camera.CameraStore.Cam existing;
+        existing = store.findByUid("PTZD156189HOKOU");
+        store.add("PTZD156189HOKOU", existing == null ? "cuisine" : existing.name);
+        existing = store.findByUid("PTZD157159LZYDD");
+        store.add("PTZD157159LZYDD", existing == null ? "salle  TV" : existing.name);
+        existing = store.findByUid("PTZD140081SPMEP");
+        store.add("PTZD140081SPMEP", existing == null ? "salon" : existing.name);
     }
 
     private void showAddDialog() {
