@@ -30,7 +30,7 @@ public class SettingsActivity extends AppCompatActivity {
         tvResolved = findViewById(R.id.tv_nc_resolved);
         String urlEnregistree = store.ncUrl();
         etUrl.setText(urlEnregistree == null || urlEnregistree.trim().isEmpty()
-                ? "192.168.100.111/nextcloud" : urlEnregistree);
+                ? "192.168.100.199/nextcloud" : urlEnregistree);
         String user = store.ncUser();
         etUser.setText(user == null || user.trim().isEmpty()
                 ? BuildConfig.NC_DEFAULT_USER : user);
@@ -134,7 +134,7 @@ public class SettingsActivity extends AppCompatActivity {
     private void test() {
         String input = etUrl.getText().toString().trim();
         if (input.isEmpty()) {
-            input = "192.168.100.111/nextcloud";
+            input = "192.168.100.199/nextcloud";
             etUrl.setText(input);
         }
         save();
@@ -216,7 +216,7 @@ public class SettingsActivity extends AppCompatActivity {
                 || e.contains("network") || e.contains("unreachable")) {
             return "Connexion impossible : le téléphone n'arrive pas à joindre le serveur.\n\n"
                     + "• Connecte le téléphone au Wi-Fi de la maison (pas en 4G/5G).\n"
-                    + "• Adresse à essayer : 192.168.100.111/nextcloud\n\n"
+                    + "• Adresse à essayer : 192.168.100.199/nextcloud\n\n"
                     + "Détail : " + error;
         }
         if (e.contains("401")) {
@@ -226,7 +226,7 @@ public class SettingsActivity extends AppCompatActivity {
                     + "Détail : " + error;
         }
         if (e.contains("404")) {
-            return "Adresse introuvable.\n\n• Essaie : 192.168.100.111/nextcloud\n\n"
+            return "Adresse introuvable.\n\n• Essaie : 192.168.100.199/nextcloud\n\n"
                     + "Détail : " + error;
         }
         if (e.contains("423")) {

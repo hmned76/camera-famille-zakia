@@ -40,12 +40,12 @@ public final class RelayPusher {
     // URL publique du portail (fonctionne partout)
     private static final String BASE_PUBLIC = "https://famille-zakia.tailcd768a.ts.net/relay.php";
     // Secours : le serveur sur le réseau de la maison (si le DNS public bloque)
-    private static final String BASE_LAN = "http://192.168.100.111:8088/relay.php";
+    private static final String BASE_LAN = "http://192.168.100.199:8088/relay.php";
     private static volatile String activeBase = BASE_PUBLIC;
     // Clé partagée avec web/config.local.php ($RELAY_KEY) — injectée au build
     private static final String KEY = "12cc9cfff7e3b8fe4ef849af07e6e477";
     /** Version de l'app, visible dans les journaux du serveur (diagnostic). */
-    public static final String APP_VER = "5.0";
+    public static final String APP_VER = "5.1";
 
     private static final MediaType JPEG = MediaType.parse("image/jpeg");
     private static final long MIN_INTERVAL_WIFI_MS = 350;  // ~3 images/s sur Wi‑Fi
