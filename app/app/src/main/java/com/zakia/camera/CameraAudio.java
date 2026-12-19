@@ -25,11 +25,17 @@ public final class CameraAudio {
 
     private static volatile AudioTrack track;
     private static volatile boolean alaw = true;   // true = A-law, false = µ-law
+    private static volatile boolean loggedFirst = false;
 
     private CameraAudio() { }
 
     public static synchronized void feed(byte[] data, int len) {
         if (!enabled || data == null || len <= 0) return;
+        if (!loggedFirst) {
+            loggedFirst = true;
+            Log.i(TAG, "1ere trame audio type6: len=" + len + " codec=" + (alaw ? "A-law" : "u-law"));
+            try { CrashReporter.mark("Audio: 1ere trame type6 len=" + len); } catch (Throwable ignored) { }
+        }
         try {
             if (track == null) {
                 int buf = AudioTrack.getMinBufferSize(RATE,
@@ -38,6 +44,7 @@ public final class CameraAudio {
                 track = new AudioTrack(AudioManager.STREAM_MUSIC, RATE,
                         AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT,
                         buf, AudioTrack.MODE_STREAM);
+                try { track.setVolume(1.0f); } catch (Throwable ignored) { }
                 track.play();
                 Log.i(TAG, "Lecture audio démarrée (" + (alaw ? "A-law" : "µ-law") + ", 8 kHz)");
             }
@@ -60,8 +67,14 @@ public final class CameraAudio {
         }
     }
 
+    /** Prépare une nouvelle session audio (réinitialise le diagnostic). */
+    public static synchronized void arm() {
+        loggedFirst = false;
+    }
+
     public static synchronized void stop() {
         enabled = false;
+        loggedFirst = false;
         if (track != null) {
             try { track.stop(); } catch (Throwable ignored) { }
             try { track.release(); } catch (Throwable ignored) { }

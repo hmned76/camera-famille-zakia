@@ -373,16 +373,16 @@ public class LiveActivity extends AppCompatActivity {
                 Thread.sleep(600);
                 int sit = sessionOf();
                 if (sit < 0) return; // jamais de session 0 bidon
-                CrashReporter.mark("Live: son optionnel - params audio");
+                CrashReporter.mark("Live: son v5.3 - params audio");
                 IlnkApiMgr.AsynCmdSend(uid, sit, 1, 7, null);
-                Thread.sleep(350);
-                CrashReporter.mark("Live: son optionnel - coupure flux audio");
-                IntegerBean spk = new IntegerBean();
-                spk.setValue(1);
-                IlnkApiMgr.AsynCmdSend(uid, sit, 1, 2, spk);
+                Thread.sleep(300);
+                // v5.3 : la caméra n'envoie les trames type 6 que si sa sortie
+                // audio est configurée. On envoie UNIQUEMENT (1,6) — jamais
+                // (1,2)/(1,3)/(1,9) qui ont déjà coupé le flux de salle TV.
+                IlnkApiMgr.AsynCmdSend(uid, sit, 1, 6, new AV_ParamSetBean(6, 230));
+                CameraAudio.arm();
                 CameraAudio.enabled = true;
-                speakerOn = true;
-                CrashReporter.mark("Live: son optionnel actif (trames type 6)");
+                CrashReporter.mark("Live: son v5.3 actif - attente trames type 6");
             } catch (Throwable t) {
                 Log.e(TAG, "Son optionnel impossible", t);
             }
