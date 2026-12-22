@@ -37,6 +37,23 @@
                     android:src="@drawable/ic_video"
                     android:alpha="0.35" />
 
+                <TextView
+                    android:id="@+id/tv_motion_badge"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_gravity="top|start"
+                    android:layout_margin="8dp"
+                    android:background="#D50000"
+                    android:paddingStart="8dp"
+                    android:paddingEnd="8dp"
+                    android:paddingTop="4dp"
+                    android:paddingBottom="4dp"
+                    android:text="● REC — MOUVEMENT"
+                    android:textColor="@color/zakia_white"
+                    android:textSize="10sp"
+                    android:textStyle="bold"
+                    android:visibility="gone" />
+
                 <View
                     android:id="@+id/led"
                     android:layout_width="14dp"

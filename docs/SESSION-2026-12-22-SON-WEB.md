@@ -39,3 +39,18 @@ Ajouter l’écoute du son de la caméra dans le portail web. Avant cette modifi
 ## Protection des données
 
 Le dépôt GitHub est public. Ne pas ajouter à ce dépôt l’APK actuel ni une transcription brute : ils peuvent contenir des clés, mots de passe ou identifiants. Avant toute publication publique de l’APK, déplacer les secrets de build et renouveler la clé de relais actuellement intégrée dans l’application.
+
+## Vérification des enregistrements et salon — 22 décembre 2026
+
+- Un téléphone Android branché a été inspecté en lecture seule. La v5.8 était installée, avec le service de surveillance actif.
+- Les journaux du SDK indiquent pour la caméra salon des retours P2P « appareil non en ligne » (`-6`, statut 4) répétés après reconnexion. La caméra ne livrait alors aucune trame au service ; une correction de l’écran ne peut pas rendre en ligne une caméra absente du service P2P.
+- Les clips trouvés sur le téléphone sont conservés dans le dossier local de l’application. Les réglages Nextcloud de ce téléphone ne contenaient pas d’identifiants ; les clips restent donc locaux jusqu’à configuration de Nextcloud.
+- Aucun clip n’a été supprimé pendant le diagnostic.
+
+### v5.9 — gestion visible des clips
+
+- Badge **REC — MOUVEMENT** sur la vignette pendant une détection enregistrée.
+- L’écran Lecture indique si la surveillance est active, si un enregistrement/envoi est en cours, ou si le flux vidéo manque.
+- Deux vues permettent de parcourir les clips du téléphone et de Nextcloud ; les dossiers WebDAV sont maintenant inclus dans le parcours.
+- Lecture des clips locaux, actualisation automatique de la liste et suppression unitaire après confirmation, sur le téléphone ou sur Nextcloud.
+- Compilation v5.9 réussie. Aucun fichier existant n’a été effacé automatiquement.

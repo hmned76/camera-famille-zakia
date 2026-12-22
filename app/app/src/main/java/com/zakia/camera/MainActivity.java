@@ -414,6 +414,7 @@ public class MainActivity extends AppCompatActivity {
             h.name.setText(c.name);
             h.uid.setText(c.uid);
             h.led.setBackgroundResource(store.isOnline(c.uid) ? R.drawable.led_green : R.drawable.led_red);
+            h.motion.setVisibility(MotionRecorderService.isRecording(c.name) ? View.VISIBLE : View.GONE);
             // dernière image de la caméra (vignette de l'accueil)
             android.graphics.Bitmap t = thumbs.get(c.uid.toUpperCase());
             if (t != null) {
@@ -435,7 +436,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     static class CamHolder extends RecyclerView.ViewHolder {
-        TextView name, uid;
+        TextView name, uid, motion;
         View led;
         android.widget.ImageButton rename, delete;
         View playback;
@@ -444,6 +445,7 @@ public class MainActivity extends AppCompatActivity {
             super(v);
             name = v.findViewById(R.id.tv_name);
             uid = v.findViewById(R.id.tv_uid);
+            motion = v.findViewById(R.id.tv_motion_badge);
             led = v.findViewById(R.id.led);
             rename = v.findViewById(R.id.btn_rename);
             delete = v.findViewById(R.id.btn_delete);

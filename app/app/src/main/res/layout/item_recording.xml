@@ -35,4 +35,13 @@
             android:textColor="@color/zakia_text_light"
             android:textSize="11sp" />
     </LinearLayout>
+
+    <ImageButton
+        android:id="@+id/btn_delete_recording"
+        android:layout_width="42dp"
+        android:layout_height="42dp"
+        android:layout_marginStart="6dp"
+        android:background="?attr/selectableItemBackgroundBorderless"
+        android:src="@drawable/ic_x"
+        android:contentDescription="Supprimer ce clip" />
 </LinearLayout>

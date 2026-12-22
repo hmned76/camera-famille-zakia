@@ -28,7 +28,10 @@ public class WebDavClient {
         public String href;
         public String name;
         public long size;
+        public boolean isDirectory;
         public String lastModified;
+        /** Rempli uniquement pour les clips locaux visibles dans PlaybackActivity. */
+        public File localFile;
     }
 
     public interface ListCallback { void onResult(boolean ok, List<Entry> entries, String message); }
@@ -163,13 +166,16 @@ public class WebDavClient {
                     for (int i = 0; i < responses.getLength(); i++) {
                         Element r = (Element) responses.item(i);
                         String href = text(r, "href");
-                        if (href == null || href.endsWith("/")) continue;
+                        if (href == null) continue;
                         Entry e = new Entry();
                         e.href = href.startsWith("http") ? href : originOf(baseUrl) + href;
-                        String name = href.substring(href.lastIndexOf('/') + 1);
+                        String cleanHref = href.replaceAll("/+$", "");
+                        String name = cleanHref.substring(cleanHref.lastIndexOf('/') + 1);
                         try { name = java.net.URLDecoder.decode(name, "UTF-8"); } catch (Exception ignored) { }
+                        if (name.isEmpty()) continue;
                         e.name = name;
                         e.size = parseLong(text(r, "getcontentlength"));
+                        e.isDirectory = r.getElementsByTagNameNS("DAV:", "collection").getLength() > 0;
                         e.lastModified = text(r, "getlastmodified");
                         out.add(e);
                     }
@@ -217,6 +223,22 @@ public class WebDavClient {
                 }
             } catch (Exception ex) { cb.onDone(false, ex.getMessage()); }
         }, "webdav-put").start();
+    }
+
+    /** Supprime un fichier distant après confirmation explicite dans l'interface. */
+    public static void delete(String url, String user, String pass, SimpleCallback cb) {
+        new Thread(() -> {
+            try {
+                Request req = new Request.Builder()
+                        .url(safeUrl(url))
+                        .header("Authorization", auth(user, pass))
+                        .method("DELETE", null)
+                        .build();
+                try (Response resp = CLIENT.newCall(req).execute()) {
+                    cb.onDone(resp.isSuccessful(), "HTTP " + resp.code());
+                }
+            } catch (Exception ex) { cb.onDone(false, ex.getMessage()); }
+        }, "webdav-delete").start();
     }
 
     /** Crée les dossiers (MKCOL) manquants d'un chemin relatif sous rootBase. */

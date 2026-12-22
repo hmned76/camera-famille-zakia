@@ -65,12 +65,28 @@ public class MotionRecorderService extends Service {
     private final Map<String, Watch> watches = new ConcurrentHashMap<>();
     private ZakiaApp.SdkVideoListener listener;
     private CameraStore store;
-    private volatile boolean running = false;
+    private static volatile boolean running = false;
     private boolean fgOk = false;
+    private static final java.util.Set<String> ACTIVE_RECORDINGS = ConcurrentHashMap.newKeySet();
+    private static final java.util.Set<String> ACTIVE_UPLOADS = ConcurrentHashMap.newKeySet();
+    private static final Map<String, Long> LAST_FRAME_AT = new ConcurrentHashMap<>();
 
     /** Caméra actuellement regardée en Live : le service ne doit PAS gérer son
      *  flux (sinon le Live et le service se battent et la caméra coupe tout). */
     public static volatile String suspendedUid = null;
+
+    private static String stateKey(String name) {
+        return name == null ? "" : name.trim().toLowerCase(Locale.ROOT);
+    }
+
+    public static boolean isRunning() { return running; }
+    public static boolean isRecording(String name) { return ACTIVE_RECORDINGS.contains(stateKey(name)); }
+    public static boolean isUploading(String name) { return ACTIVE_UPLOADS.contains(stateKey(name)); }
+    /** Âge de la dernière trame reçue, Long.MAX_VALUE si aucun flux récent. */
+    public static long frameAgeMs(String name) {
+        Long at = LAST_FRAME_AT.get(stateKey(name));
+        return at == null ? Long.MAX_VALUE : Math.max(0, System.currentTimeMillis() - at);
+    }
 
     @Override
     public void onCreate() {
@@ -98,6 +114,9 @@ public class MotionRecorderService extends Service {
     @Override
     public void onDestroy() {
         running = false;
+        ACTIVE_RECORDINGS.clear();
+        ACTIVE_UPLOADS.clear();
+        LAST_FRAME_AT.clear();
         if (listener != null) ZakiaApp.removeVideoListener(listener);
         super.onDestroy();
     }
@@ -255,6 +274,7 @@ public class MotionRecorderService extends Service {
     }
 
     private void handleFrame(Watch w, byte[] jpg, int len) {
+        LAST_FRAME_AT.put(stateKey(w.name), System.currentTimeMillis());
         // relais live pour le site : envoyer les images en continu (~3/s)
         RelayPusher.push(w.name, jpg, len);
         // (ré)enregistre le gestionnaire de commandes du site : le Live peut
@@ -298,6 +318,7 @@ public class MotionRecorderService extends Service {
                 && now - w.lastClipEnd > COOLDOWN_MS) {
             w.recording = true;
             w.recordStart = now;
+            ACTIVE_RECORDINGS.add(stateKey(w.name));
             w.clipFrames.clear();
             Log.i(TAG, "MOUVEMENT détecté sur « " + w.name + " » (score="
                     + w.detector.getLastScore() + ") → enregistrement");
@@ -308,6 +329,7 @@ public class MotionRecorderService extends Service {
             if (now - w.recordStart >= CLIP_MS) {
                 w.recording = false;
                 w.lastClipEnd = now;
+                ACTIVE_RECORDINGS.remove(stateKey(w.name));
                 w.detector.reset(); // la nouvelle position devient la référence
                 saveAndUpload(w);
             }
@@ -345,6 +367,7 @@ public class MotionRecorderService extends Service {
             }
         }
         // relais + compteur (comme handleFrame)
+        LAST_FRAME_AT.put(stateKey(w.name), System.currentTimeMillis());
         w.frames++;
         RelayPusher.push(w.name, h264, len);
     }
@@ -395,6 +418,7 @@ public class MotionRecorderService extends Service {
         if (motion && !w.recording && now - w.lastClipEnd > COOLDOWN_MS) {
             w.recording = true;
             w.recordStart = now;
+            ACTIVE_RECORDINGS.add(stateKey(w.name));
             w.clipFrames.clear();
             Log.i(TAG, "MOUVEMENT détecté sur « " + w.name + " » → enregistrement");
         }
@@ -411,6 +435,7 @@ public class MotionRecorderService extends Service {
             if (now - w.recordStart >= CLIP_MS) {
                 w.recording = false;
                 w.lastClipEnd = now;
+                ACTIVE_RECORDINGS.remove(stateKey(w.name));
                 w.detector.reset();
                 saveAndUpload(w);
             }
@@ -446,6 +471,7 @@ public class MotionRecorderService extends Service {
         List<byte[]> frames;
         synchronized (w.clipFrames) { frames = new ArrayList<>(w.clipFrames); w.clipFrames.clear(); }
         if (frames.isEmpty()) return;
+        ACTIVE_UPLOADS.add(stateKey(w.name));
 
         new Thread(() -> {
             try {
@@ -463,12 +489,16 @@ public class MotionRecorderService extends Service {
                 // (adresse distante fonctionnelle en Wi-Fi comme en 4G/5G)
                 if (store.ncPass().isEmpty()) {
                     Log.w(TAG, "Nextcloud non configuré — clip gardé localement : " + avi.getName());
+                    ACTIVE_UPLOADS.remove(stateKey(w.name));
                     return;
                 }
                 String remote = PlaybackActivity.safeFolderName(w.name) + "/" + date + "/" + avi.getName();
-                WebDavClient.uploadWithFallback(store, avi, remote, (ok, msg) ->
-                        Log.i(TAG, "Upload " + (ok ? "OK" : "ÉCHEC") + " : " + remote + " (" + msg + ")"));
+                WebDavClient.uploadWithFallback(store, avi, remote, (ok, msg) -> {
+                    Log.i(TAG, "Upload " + (ok ? "OK" : "ÉCHEC") + " : " + remote + " (" + msg + ")");
+                    ACTIVE_UPLOADS.remove(stateKey(w.name));
+                });
             } catch (Throwable t) {
+                ACTIVE_UPLOADS.remove(stateKey(w.name));
                 Log.e(TAG, "Sauvegarde clip impossible", t);
             }
         }, "motion-clip-" + w.uid).start();

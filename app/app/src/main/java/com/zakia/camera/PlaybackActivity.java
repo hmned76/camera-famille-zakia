@@ -3,34 +3,55 @@ package com.zakia.camera;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.Button;
+import android.widget.ImageButton;
 import android.widget.TextView;
 import android.widget.Toast;
+
 import androidx.annotation.NonNull;
+import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.content.FileProvider;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
+
 import java.io.File;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Date;
 import java.util.List;
+import java.util.Locale;
 
-/**
- * Lecture des enregistrements Nextcloud — navigation complète :
- * - racine Camera/ : tous les dossiers (Caméra 1, Caméra 2… peu importe le nom)
- * - clic sur un dossier : entre et liste son contenu (dates, fichiers)
- * - bouton retour du téléphone : remonte d'un niveau
- * - clic sur un fichier vidéo : téléchargé puis ouvert dans le lecteur
- */
+/** Clips de mouvement sur Nextcloud ou conservés localement sur le téléphone. */
 public class PlaybackActivity extends AppCompatActivity {
 
     private String uid, name;
     private RecAdapter adapter;
     private CameraStore store;
-    private String currentPath = ""; // chemin relatif sous Camera/
+    private String currentPath = "";
+    private boolean localMode = false;
+    private int loadGeneration = 0;
+    private final Handler ui = new Handler(Looper.getMainLooper());
+    private TextView motionState;
+
+    private final Runnable statusRefresh = new Runnable() {
+        @Override public void run() {
+            updateMotionStatus();
+            ui.postDelayed(this, 1500);
+        }
+    };
+    private final Runnable listRefresh = new Runnable() {
+        @Override public void run() {
+            load(); // nouveaux clips visibles dès la fin de leur envoi
+            ui.postDelayed(this, 15000);
+        }
+    };
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -39,15 +60,38 @@ public class PlaybackActivity extends AppCompatActivity {
         store = new CameraStore(this);
         uid = getIntent().getStringExtra("uid");
         name = getIntent().getStringExtra("name");
-        String title = "Enregistrements — " + (name != null ? name : uid);
-        ((TextView) findViewById(R.id.tv_title)).setText(title);
+        ((TextView) findViewById(R.id.tv_title)).setText("Enregistrements — " + (name != null ? name : uid));
+        motionState = findViewById(R.id.tv_motion_state);
 
         adapter = new RecAdapter(new ArrayList<>());
         RecyclerView rv = findViewById(R.id.rv_recordings);
         rv.setLayoutManager(new LinearLayoutManager(this));
         rv.setAdapter(adapter);
 
+        Button server = findViewById(R.id.btn_server_recordings);
+        Button phone = findViewById(R.id.btn_phone_recordings);
+        Button refresh = findViewById(R.id.btn_refresh_recordings);
+        server.setOnClickListener(v -> { localMode = false; currentPath = ""; load(); });
+        phone.setOnClickListener(v -> { localMode = true; currentPath = ""; load(); });
+        refresh.setOnClickListener(v -> load());
+
         load();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        ui.removeCallbacks(statusRefresh);
+        ui.removeCallbacks(listRefresh);
+        ui.post(statusRefresh);
+        ui.postDelayed(listRefresh, 15000);
+    }
+
+    @Override
+    protected void onPause() {
+        ui.removeCallbacks(statusRefresh);
+        ui.removeCallbacks(listRefresh);
+        super.onPause();
     }
 
     /** Chemin WebDAV du dossier courant. */
@@ -56,12 +100,26 @@ public class PlaybackActivity extends AppCompatActivity {
     }
 
     private void load() {
+        final int request = ++loadGeneration;
         TextView status = findViewById(R.id.tv_status);
+        if (localMode) {
+            loadLocal(status);
+            return;
+        }
+        if (store.ncPass().isEmpty()) {
+            adapter.items.clear();
+            adapter.notifyDataSetChanged();
+            status.setText("Identifiants Nextcloud absents sur ce téléphone. Configure-les dans Réglages ⚙. "
+                    + "Les clips déjà présents sur le téléphone sont dans l’onglet « Téléphone ».");
+            return;
+        }
+
         status.setText(currentPath.isEmpty()
-                ? "Chargement des enregistrements depuis Nextcloud..."
-                : "Ouverture de « " + currentPath + " »...");
+                ? "Chargement des enregistrements Nextcloud…"
+                : "Ouverture de « " + currentPath + " »…");
         String url = currentUrl();
         WebDavClient.list(url, store.ncUser(), store.ncPass(), (ok, entries, message) -> runOnUiThread(() -> {
+            if (request != loadGeneration || localMode) return;
             if (!ok) {
                 status.setText("Erreur Nextcloud : " + message
                         + "\n\nVérifie les réglages (engrenage ⚙ de l'accueil) :"
@@ -69,31 +127,98 @@ public class PlaybackActivity extends AppCompatActivity {
                         + "\n- utilisateur + mot de passe d'application");
                 return;
             }
-            // Trier : dossiers (dates) d'abord, puis fichiers
+
             List<WebDavClient.Entry> dirs = new ArrayList<>();
             List<WebDavClient.Entry> files = new ArrayList<>();
-            // PROPFIND renvoie aussi le dossier courant : l'exclure
-            String cur = safeFolderName(currentPath.isEmpty() ? "" : currentPath);
+            String currentNormalized = normalizedPath(url);
             for (WebDavClient.Entry e : entries) {
-                if (currentPath.isEmpty() && e.href.endsWith("/Camera/")) continue;
-                if (!currentPath.isEmpty() && e.href.endsWith("/" + currentPath)) continue;
-                (e.size > 0 ? files : dirs).add(e);
+                if (currentNormalized.equals(normalizedPath(e.href))) continue;
+                (e.isDirectory ? dirs : files).add(e);
             }
-            Collections.sort(dirs, (a, b) -> b.name.compareTo(a.name)); // plus récent d'abord
+            Collections.sort(dirs, (a, b) -> b.name.compareTo(a.name));
             Collections.sort(files, (a, b) -> b.name.compareTo(a.name));
-
             List<WebDavClient.Entry> items = new ArrayList<>();
             items.addAll(dirs);
             items.addAll(files);
-
-            adapter.items.clear();
-            adapter.items.addAll(items);
-            adapter.notifyDataSetChanged();
+            showItems(items);
             status.setText(items.isEmpty()
-                    ? "Aucun enregistrement." + (currentPath.isEmpty() ? "" : "\n(dossier « " + currentPath + " »)")
-                    : (currentPath.isEmpty() ? "Caméras/dossiers trouvés : " : "Contenu de « " + currentPath + " » : ")
+                    ? "Aucun enregistrement dans « " + (currentPath.isEmpty() ? "Camera" : currentPath) + " »."
+                    : (currentPath.isEmpty() ? "Dossiers et clips Nextcloud : " : "Contenu de « " + currentPath + " » : ")
                             + items.size() + " élément(s)");
         }));
+    }
+
+    private void loadLocal(TextView status) {
+        File dir = new File(getExternalFilesDir(""), "clips");
+        File[] files = dir.listFiles((d, filename) -> filename.toLowerCase(Locale.ROOT).endsWith(".avi")
+                && filename.startsWith(localPrefix()));
+        List<WebDavClient.Entry> items = new ArrayList<>();
+        long totalBytes = 0;
+        if (files != null) {
+            for (File file : files) {
+                WebDavClient.Entry e = new WebDavClient.Entry();
+                e.name = file.getName();
+                e.size = file.length();
+                e.lastModified = new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault())
+                        .format(new Date(file.lastModified()));
+                e.localFile = file;
+                items.add(e);
+                totalBytes += file.length();
+            }
+        }
+        Collections.sort(items, (a, b) -> Long.compare(b.localFile.lastModified(), a.localFile.lastModified()));
+        showItems(items);
+        status.setText(items.isEmpty()
+                ? "Aucun clip local pour cette caméra."
+                : items.size() + " clip(s) sur ce téléphone — " + (totalBytes / 1024 / 1024) + " Mo. "
+                    + "Ils peuvent aussi exister sur Nextcloud.");
+    }
+
+    private String localPrefix() {
+        String safe = (name == null ? "" : name).replaceAll("[^A-Za-z0-9]", "");
+        return "clip_" + safe + "_";
+    }
+
+    private void showItems(List<WebDavClient.Entry> items) {
+        adapter.items.clear();
+        adapter.items.addAll(items);
+        adapter.notifyDataSetChanged();
+    }
+
+    private static String normalizedPath(String url) {
+        try {
+            String path = Uri.parse(url).getPath();
+            if (path == null) return "";
+            return Uri.decode(path).replaceAll("/+$", "");
+        } catch (Throwable ignored) { return url; }
+    }
+
+    private void updateMotionStatus() {
+        if (motionState == null || store == null) return;
+        if (!store.motionEnabled()) {
+            motionState.setText("⏸ Enregistrement de mouvement désactivé dans Réglages.");
+            return;
+        }
+        if (!MotionRecorderService.isRunning()) {
+            motionState.setText("⚠ Service de surveillance arrêté. Reviens à l’accueil de l’APK pour le relancer.");
+            return;
+        }
+        if (MotionRecorderService.isRecording(name)) {
+            motionState.setText("🔴 ENREGISTREMENT MOUVEMENT EN COURS — " + name);
+            return;
+        }
+        if (MotionRecorderService.isUploading(name)) {
+            motionState.setText("📤 Clip capturé — envoi vers Nextcloud…");
+            return;
+        }
+        long age = MotionRecorderService.frameAgeMs(name);
+        if (age == Long.MAX_VALUE || age > 30000) {
+            motionState.setText("⚠ Aucun flux vidéo récent pour « " + name
+                    + " » : la détection et l’enregistrement ne peuvent pas fonctionner tant que la caméra reste rouge.");
+            return;
+        }
+        String note = store.ncPass().isEmpty() ? " — Nextcloud non configuré, les clips restent sur le téléphone." : "";
+        motionState.setText("🟢 Surveillance active pour « " + name + " » — aucun mouvement détecté." + note);
     }
 
     /** Nom de dossier sûr pour Nextcloud. */
@@ -110,30 +235,81 @@ public class PlaybackActivity extends AppCompatActivity {
         }
         @Override public void onBindViewHolder(@NonNull VH h, int pos) {
             WebDavClient.Entry e = items.get(pos);
-            h.name.setText((e.size > 0 ? "📄 " : "📁 ") + e.name);
-            h.info.setText(e.size > 0 ? (e.size / 1024 / 1024) + " Mo" : "dossier");
+            boolean directory = e.isDirectory;
+            h.name.setText((directory ? "📁 " : e.localFile != null ? "📱 " : "📄 ") + e.name);
+            String details = directory ? "Dossier" : (e.size / 1024 / 1024) + " Mo";
+            if (!directory && e.lastModified != null) details += " — " + e.lastModified;
+            h.info.setText(details);
+            h.delete.setVisibility(directory ? View.GONE : View.VISIBLE);
             h.itemView.setOnClickListener(v -> {
-                if (e.size > 0) open(e);
+                if (!directory) open(e);
                 else {
-                    // entrer dans le dossier
-                    currentPath = (currentPath.isEmpty() ? "" : currentPath + "/") + e.name;
+                    currentPath = (currentPath.isEmpty() ? "" : currentPath + "/") + e.name + "/";
+                    localMode = false;
                     load();
                 }
             });
+            h.delete.setOnClickListener(v -> confirmDelete(e));
         }
         @Override public int getItemCount() { return items.size(); }
     }
 
     static class VH extends RecyclerView.ViewHolder {
         TextView name, info;
-        VH(View v) { super(v); name = v.findViewById(R.id.tv_rec_name); info = v.findViewById(R.id.tv_rec_info); }
+        ImageButton delete;
+        VH(View v) {
+            super(v);
+            name = v.findViewById(R.id.tv_rec_name);
+            info = v.findViewById(R.id.tv_rec_info);
+            delete = v.findViewById(R.id.btn_delete_recording);
+        }
+    }
+
+    private void confirmDelete(WebDavClient.Entry e) {
+        boolean local = e.localFile != null;
+        String message = local
+                ? "Supprimer cette copie du téléphone ? Une copie déjà envoyée sur Nextcloud ne sera pas supprimée."
+                : "Supprimer définitivement ce clip de Nextcloud ?";
+        new AlertDialog.Builder(this)
+                .setTitle("Supprimer le clip ?")
+                .setMessage(message + "\n\n" + e.name)
+                .setPositiveButton("Supprimer", (dialog, which) -> {
+                    if (local) {
+                        boolean deleted = e.localFile.delete();
+                        Toast.makeText(this, deleted ? "Clip supprimé du téléphone" : "Suppression impossible",
+                                Toast.LENGTH_LONG).show();
+                        if (deleted) load();
+                    } else {
+                        Toast.makeText(this, "Suppression du clip Nextcloud…", Toast.LENGTH_SHORT).show();
+                        WebDavClient.delete(e.href, store.ncUser(), store.ncPass(), (ok, msg) -> runOnUiThread(() -> {
+                            Toast.makeText(this, ok ? "Clip supprimé de Nextcloud" : "Échec suppression : " + msg,
+                                    Toast.LENGTH_LONG).show();
+                            if (ok) load();
+                        }));
+                    }
+                })
+                .setNegativeButton("Annuler", null)
+                .show();
+    }
+
+    @Override
+    protected void onDestroy() {
+        ui.removeCallbacks(statusRefresh);
+        ui.removeCallbacks(listRefresh);
+        super.onDestroy();
     }
 
     @Override
     public void onBackPressed() {
-        if (!currentPath.isEmpty()) {
-            int slash = currentPath.lastIndexOf('/');
-            currentPath = slash >= 0 ? currentPath.substring(0, slash) : "";
+        if (!localMode && !currentPath.isEmpty()) {
+            int slash = currentPath.lastIndexOf('/', currentPath.length() - 2);
+            currentPath = slash >= 0 ? currentPath.substring(0, slash + 1) : "";
+            load();
+            return;
+        }
+        if (localMode) {
+            localMode = false;
+            currentPath = "";
             load();
             return;
         }
@@ -141,21 +317,29 @@ public class PlaybackActivity extends AppCompatActivity {
     }
 
     private void open(WebDavClient.Entry e) {
+        if (e.localFile != null) {
+            openFile(e.localFile);
+            return;
+        }
         File dir = new File(getCacheDir(), "clips");
         if (!dir.exists()) dir.mkdirs();
         File dest = new File(dir, e.name);
-        Toast.makeText(this, "Téléchargement...", Toast.LENGTH_SHORT).show();
+        Toast.makeText(this, "Téléchargement du clip…", Toast.LENGTH_SHORT).show();
         WebDavClient.download(e.href, store.ncUser(), store.ncPass(), dest, (ok, message) -> runOnUiThread(() -> {
             if (!ok) { Toast.makeText(this, "Échec : " + message, Toast.LENGTH_LONG).show(); return; }
-            try {
-                Uri uri = FileProvider.getUriForFile(this, getPackageName() + ".fileprovider", dest);
-                Intent i = new Intent(Intent.ACTION_VIEW)
-                        .setDataAndType(uri, "video/*")
-                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                startActivity(i);
-            } catch (Exception ex) {
-                Toast.makeText(this, "Aucun lecteur vidéo : " + ex.getMessage(), Toast.LENGTH_LONG).show();
-            }
+            openFile(dest);
         }));
+    }
+
+    private void openFile(File file) {
+        try {
+            Uri uri = FileProvider.getUriForFile(this, getPackageName() + ".fileprovider", file);
+            Intent intent = new Intent(Intent.ACTION_VIEW)
+                    .setDataAndType(uri, "video/*")
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivity(intent);
+        } catch (Exception ex) {
+            Toast.makeText(this, "Aucun lecteur vidéo : " + ex.getMessage(), Toast.LENGTH_LONG).show();
+        }
     }
 }
