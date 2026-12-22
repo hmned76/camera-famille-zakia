@@ -112,8 +112,9 @@ public class CameraStore {
         prefs.edit().putBoolean("motion_enabled", on).apply();
     }
 
-    /** Son de la caméra via le flux audio du SDK (expérimental, désactivé par défaut). */
-    public boolean soundEnabled() { return prefs.getBoolean("sound_enabled", false); }
+    /** Son de la caméra : activé par défaut comme en v4.3/v4.4 (le lecteur
+     *  audio natif OpenSL ES du SDK joue le flux). Désactivable dans Réglages. */
+    public boolean soundEnabled() { return prefs.getBoolean("sound_enabled", true); }
     public void setSoundEnabled(boolean on) {
         prefs.edit().putBoolean("sound_enabled", on).apply();
     }

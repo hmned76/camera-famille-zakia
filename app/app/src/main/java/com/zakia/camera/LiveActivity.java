@@ -44,17 +44,12 @@ public class LiveActivity extends AppCompatActivity {
     /** MODE SÛR : une seule commande de flux, comme la version qui fonctionnait.
      *  L'init complète, l'audio et le décodeur H264 natif faisaient planter le SDK. */
     private static final boolean SAFE_VIDEO = true;
-    /** TOUTE commande audio native (1,9,1) et (1,2,1) fait planter le SDK sur
-     *  ce téléphone (crash natif, 2 à 6 s après l'envoi). On n'envoie plus RIEN
-     *  à l'ouverture : la vidéo MJPEG reste stable. Les boutons micro/HP restent
-     *  disponibles mais ne sont plus activés automatiquement. */
+    /** v5.5 : retour à la séquence audio native des versions v4.3/v4.4
+     *  ((1,9,1) + (1,2,1)), désactivable dans les réglages. Le micro (1,3,1)
+     *  reste à l'initiative de l'utilisateur. */
     private static final boolean ENABLE_AUDIO_CAP = false;
     private static final boolean ENABLE_AUDIO_SPEAKER = false;
-    /** v4.9 : son OPTIONNEL. Quand l'utilisateur l'active dans les réglages,
-     *  on demande les paramètres audio PUE suivi de PEER_AUDIO_CTRL, puis on
-     *  lit les trames type 6 avec AudioTrack (CameraAudio). Jamais (1,9,1),
-     *  jamais le micro automatique : c'était la cause des coupures. */
-    private boolean soundEnabled = false;
+    private boolean soundEnabled = true;
     private int qualityIndex = 1; // HD par défaut
 
     private String uid, name;
@@ -362,40 +357,32 @@ public class LiveActivity extends AppCompatActivity {
         }, "zakia-audio-cap").start();
     }
 
-    /** Active le flux audio de la caméra APRÈS la première image, uniquement
-     *  si l'utilisateur a coché « Son de la caméra » dans les réglages.
-     *  Séquence sûre : PEER_AUDIO_PARAM_GET (7) puis PEER_AUDIO_CTRL (2).
-     *  On ne touche NI au micro (3) NI à l'état local (9) : ces deux commandes
-     *  faisaient couper le flux de « salle TV ». */
-    private void enableAudioAfterStream() {
+    /** v5.5 : restauration EXACTE de la séquence qui faisait fonctionner le son
+     *  en v4.3 / v4.4. Le SDK natif (libvdp.so + OpenSL ES) gère lui-même la
+     *  lecture du flux audio une fois la capacité locale (1,9,1) et le
+     *  haut-parleur (1,2,1) activés — c'est pour cela que les trames type 6
+     *  n'arrivaient jamais à iLnk_DataBlock dans les versions v4.9 → v5.4.
+     *  Le micro automatique (1,3,1) n'est PAS envoyé. */
+    private void enableAudio() {
         new Thread(() -> {
             try {
-                Thread.sleep(600);
                 int sit = sessionOf();
-                if (sit < 0) return; // jamais de session 0 bidon
-                CrashReporter.mark("Live: son v5.4 - params audio");
-                IlnkApiMgr.AsynCmdSend(uid, sit, 1, 7, null);
-                Thread.sleep(250);
-                // v5.4 : le SDK natif lit AV_ParamSetBean(paramType, paramValue)
-                // pour (1,6) = PEER_AUDIO_PARAM_SET. On retire le mute et on
-                // met le gain de sortie au maximum.
-                IlnkApiMgr.AsynCmdSend(uid, sit, 1, 6, new AV_ParamSetBean(2, 0));   // Mute=0
-                Thread.sleep(250);
-                IlnkApiMgr.AsynCmdSend(uid, sit, 1, 6, new AV_ParamSetBean(6, 230)); // OutputGain=230
-                Thread.sleep(250);
-                // (1,2,1) = PEER_AUDIO_CTRL → CMD_PEER_LIVEAUDIO_START : c'est
-                // cette commande qui fait émettre les trames type 6 au caméra.
-                // Jamais (1,3) micro ni (1,9) état local (coupures du flux).
+                if (sit < 0) sit = 0;
+                CrashReporter.mark("Live: activation audio capacite");
+                IntegerBean cap = new IntegerBean();
+                cap.setValue(1);
+                IlnkApiMgr.AsynCmdSend(uid, sit, 1, 9, cap);
+                Thread.sleep(300);
                 IntegerBean spk = new IntegerBean();
                 spk.setValue(1);
                 IlnkApiMgr.AsynCmdSend(uid, sit, 1, 2, spk);
-                CameraAudio.arm();
-                CameraAudio.enabled = true;
-                CrashReporter.mark("Live: son v5.4 actif (PEER_AUDIO_CTRL=1) - attente trames type 6");
+                speakerOn = true;
+                CameraAudio.enabled = false; // lecture native OpenSL ES, pas d'AudioTrack doublé
+                CrashReporter.mark("Live: audio active");
             } catch (Throwable t) {
-                Log.e(TAG, "Son optionnel impossible", t);
+                Log.e(TAG, "Activation audio impossible", t);
             }
-        }, "zakia-audio-stream").start();
+        }, "zakia-audio-on").start();
     }
 
     /** Haut-parleur / micro : le SDK natif gère l'audio une fois la commande envoyée. */
@@ -622,7 +609,6 @@ public class LiveActivity extends AppCompatActivity {
                             + " sit=" + sessionOf());
                     CrashReporter.mark("Live: 1ere image MJPEG recue");
                     runOnUiThread(() -> status(""));
-                    if (soundEnabled) enableAudioAfterStream();
                 }
                 mjpgFrames++;
                 lastBitmap = bmp;
@@ -660,10 +646,10 @@ public class LiveActivity extends AppCompatActivity {
         }, "zakia-video-keeper");
         videoKeeper.start();
         if (!SAFE_VIDEO) initSequence();
-        CrashReporter.mark("Live: demande du flux (sans audio natif)");
+        CrashReporter.mark("Live: demande du flux");
         requestVideo();
-        // AUCUNE commande audio à l'ouverture : (1,9,1) fait planter le SDK natif.
-        // if (ENABLE_AUDIO_CAP) enableAudioCap();
+        // v5.5 : son natif comme en v4.3/v4.4 (désactivable dans Réglages)
+        if (soundEnabled) enableAudio();
     }
 
     /** Séquence d'initialisation YSxLite — UNE FOIS par connexion (jamais répétée :
