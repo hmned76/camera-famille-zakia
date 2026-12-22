@@ -273,15 +273,12 @@ public class MotionRecorderService extends Service {
             final String safeName = PlaybackActivity.safeFolderName(w.name);
             new Thread(() -> {
                 try {
-                    String base = store.ncBase();
-                    String user = store.ncUser(), pass = store.ncPass();
-                    if (base == null || base.isEmpty()) base = WebDavClient.buildBase(store.ncUrl(), user);
-                    if (base.isEmpty() || pass.isEmpty()) { Log.w(TAG, "live push: Nextcloud non configuré"); return; }
+                    if (store.ncPass().isEmpty()) { Log.w(TAG, "live push: Nextcloud non configuré"); return; }
                     File tmp = new File(getCacheDir(), "live_" + w.uid.replaceAll("[^A-Za-z0-9]", "") + ".jpg");
                     try (java.io.FileOutputStream os = new java.io.FileOutputStream(tmp)) {
                         os.write(push, 0, push.length);
                     }
-                    new WebDavUploader(base, user, pass).upload(tmp, safeName + "/apercu.jpg", (ok, msg) ->
+                    WebDavClient.uploadWithFallback(store, tmp, safeName + "/apercu.jpg", (ok, msg) ->
                             Log.i(TAG, "live push " + safeName + " : " + (ok ? "OK" : "ÉCHEC " + msg)));
                 } catch (Throwable t) {
                     Log.w(TAG, "live push erreur : " + t);
@@ -368,13 +365,10 @@ public class MotionRecorderService extends Service {
                 final String safeName = PlaybackActivity.safeFolderName(w.name);
                 new Thread(() -> {
                     try {
-                        String base = store.ncBase();
-                        String user = store.ncUser(), pass = store.ncPass();
-                        if (base == null || base.isEmpty()) base = WebDavClient.buildBase(store.ncUrl(), user);
-                        if (base.isEmpty() || pass.isEmpty()) return;
+                        if (store.ncPass().isEmpty()) return;
                         File tmp = new File(getCacheDir(), "live_" + w.uid.replaceAll("[^A-Za-z0-9]", "") + ".jpg");
                         try (java.io.FileOutputStream os = new java.io.FileOutputStream(tmp)) { os.write(jpeg); }
-                        new WebDavUploader(base, user, pass).upload(tmp, safeName + "/apercu.jpg", (ok, msg) -> { });
+                        WebDavClient.uploadWithFallback(store, tmp, safeName + "/apercu.jpg", (ok, msg) -> { });
                     } catch (Throwable ignored) { }
                 }, "motion-livepush-" + w.uid).start();
             } catch (Throwable ignored) { }
@@ -466,15 +460,13 @@ public class MotionRecorderService extends Service {
                 Log.i(TAG, "Clip enregistré : " + avi.getAbsolutePath() + " (" + frames.size() + " trames)");
 
                 // upload Nextcloud : Camera/<caméra>/<date>/clip_HHmmss.avi
-                String base = store.ncBase();
-                String user = store.ncUser(), pass = store.ncPass();
-                if (base == null || base.isEmpty()) base = WebDavClient.buildBase(store.ncUrl(), user);
-                if (base.isEmpty() || pass.isEmpty()) {
+                // (adresse distante fonctionnelle en Wi-Fi comme en 4G/5G)
+                if (store.ncPass().isEmpty()) {
                     Log.w(TAG, "Nextcloud non configuré — clip gardé localement : " + avi.getName());
                     return;
                 }
                 String remote = PlaybackActivity.safeFolderName(w.name) + "/" + date + "/" + avi.getName();
-                new WebDavUploader(base, user, pass).upload(avi, remote, (ok, msg) ->
+                WebDavClient.uploadWithFallback(store, avi, remote, (ok, msg) ->
                         Log.i(TAG, "Upload " + (ok ? "OK" : "ÉCHEC") + " : " + remote + " (" + msg + ")"));
             } catch (Throwable t) {
                 Log.e(TAG, "Sauvegarde clip impossible", t);

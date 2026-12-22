@@ -373,16 +373,25 @@ public class LiveActivity extends AppCompatActivity {
                 Thread.sleep(600);
                 int sit = sessionOf();
                 if (sit < 0) return; // jamais de session 0 bidon
-                CrashReporter.mark("Live: son v5.3 - params audio");
+                CrashReporter.mark("Live: son v5.4 - params audio");
                 IlnkApiMgr.AsynCmdSend(uid, sit, 1, 7, null);
-                Thread.sleep(300);
-                // v5.3 : la caméra n'envoie les trames type 6 que si sa sortie
-                // audio est configurée. On envoie UNIQUEMENT (1,6) — jamais
-                // (1,2)/(1,3)/(1,9) qui ont déjà coupé le flux de salle TV.
-                IlnkApiMgr.AsynCmdSend(uid, sit, 1, 6, new AV_ParamSetBean(6, 230));
+                Thread.sleep(250);
+                // v5.4 : le SDK natif lit AV_ParamSetBean(paramType, paramValue)
+                // pour (1,6) = PEER_AUDIO_PARAM_SET. On retire le mute et on
+                // met le gain de sortie au maximum.
+                IlnkApiMgr.AsynCmdSend(uid, sit, 1, 6, new AV_ParamSetBean(2, 0));   // Mute=0
+                Thread.sleep(250);
+                IlnkApiMgr.AsynCmdSend(uid, sit, 1, 6, new AV_ParamSetBean(6, 230)); // OutputGain=230
+                Thread.sleep(250);
+                // (1,2,1) = PEER_AUDIO_CTRL → CMD_PEER_LIVEAUDIO_START : c'est
+                // cette commande qui fait émettre les trames type 6 au caméra.
+                // Jamais (1,3) micro ni (1,9) état local (coupures du flux).
+                IntegerBean spk = new IntegerBean();
+                spk.setValue(1);
+                IlnkApiMgr.AsynCmdSend(uid, sit, 1, 2, spk);
                 CameraAudio.arm();
                 CameraAudio.enabled = true;
-                CrashReporter.mark("Live: son v5.3 actif - attente trames type 6");
+                CrashReporter.mark("Live: son v5.4 actif (PEER_AUDIO_CTRL=1) - attente trames type 6");
             } catch (Throwable t) {
                 Log.e(TAG, "Son optionnel impossible", t);
             }
@@ -505,16 +514,13 @@ public class LiveActivity extends AppCompatActivity {
             toast("📸 Photo enregistrée — envoi au serveur...");
 
             // envoi vers Nextcloud : Camera/<caméra>/<date>/photo_HHmmss.jpg
-            String base = store.ncBase();
-            String user = store.ncUser(), pass = store.ncPass();
-            if (base == null || base.isEmpty()) base = WebDavClient.buildBase(store.ncUrl(), user);
-            if (base.isEmpty() || pass.isEmpty()) {
+            if (store.ncPass().isEmpty()) {
                 toast("📸 Photo gardée dans le téléphone (Nextcloud non configuré)");
                 return;
             }
             String remote = PlaybackActivity.safeFolderName(name != null ? name : uid)
                     + "/" + date + "/" + f.getName();
-            new WebDavUploader(base, user, pass).upload(f, remote, (ok, msg) -> {
+            WebDavClient.uploadWithFallback(store, f, remote, (ok, msg) -> {
                 if (ok) toast("✅ Photo envoyée au serveur : " + remote);
                 else toast("⚠️ Photo gardée localement (serveur : " + msg + ")");
             });

@@ -157,16 +157,13 @@ public class MainActivity extends AppCompatActivity {
             final android.graphics.Bitmap push = bmp;
             new Thread(() -> {
                 try {
-                    String base = store.ncBase();
-                    String user = store.ncUser(), pass = store.ncPass();
-                    if (base == null || base.isEmpty()) base = WebDavClient.buildBase(store.ncUrl(), user);
-                    if (base.isEmpty() || pass.isEmpty()) return;
+                    if (store.ncPass().isEmpty()) return;
                     File tmp = new File(getCacheDir(), "live_" + cam.uid.replaceAll("[^A-Za-z0-9]", "") + ".jpg");
                     try (java.io.FileOutputStream os = new java.io.FileOutputStream(tmp)) {
                         push.compress(android.graphics.Bitmap.CompressFormat.JPEG, 75, os);
                     }
                     String remote = PlaybackActivity.safeFolderName(cam.name) + "/apercu-accueil.jpg";
-                    new WebDavUploader(base, user, pass).upload(tmp, remote, null);
+                    WebDavClient.uploadWithFallback(store, tmp, remote, null);
                 } catch (Throwable ignored) { }
             }, "zakia-livepush").start();
         }

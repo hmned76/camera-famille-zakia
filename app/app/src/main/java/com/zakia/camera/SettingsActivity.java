@@ -30,7 +30,7 @@ public class SettingsActivity extends AppCompatActivity {
         tvResolved = findViewById(R.id.tv_nc_resolved);
         String urlEnregistree = store.ncUrl();
         etUrl.setText(urlEnregistree == null || urlEnregistree.trim().isEmpty()
-                ? "192.168.100.199/nextcloud" : urlEnregistree);
+                ? WebDavClient.REMOTE_URL : urlEnregistree);
         String user = store.ncUser();
         etUser.setText(user == null || user.trim().isEmpty()
                 ? BuildConfig.NC_DEFAULT_USER : user);
@@ -134,7 +134,7 @@ public class SettingsActivity extends AppCompatActivity {
     private void test() {
         String input = etUrl.getText().toString().trim();
         if (input.isEmpty()) {
-            input = "192.168.100.199/nextcloud";
+            input = WebDavClient.REMOTE_URL;
             etUrl.setText(input);
         }
         save();
@@ -152,8 +152,11 @@ public class SettingsActivity extends AppCompatActivity {
         }
 
         java.util.List<String> candidates = new java.util.ArrayList<>();
+        // v5.4 : adresse saisie, puis adresse distante (4G/5G + Wi-Fi), puis LAN.
         String b1 = WebDavClient.buildBase(input, user);
         addCandidate(candidates, b1);
+        addCandidate(candidates, WebDavClient.buildBase(WebDavClient.REMOTE_URL, user));
+        addCandidate(candidates, WebDavClient.buildBase("192.168.100.199/nextcloud", user));
         // variante Nextcloud dans un sous-dossier /nextcloud
         if (!input.contains("/remote.php") && !input.toLowerCase().contains("/nextcloud")) {
             addCandidate(candidates, WebDavClient.buildBase(input + "/nextcloud", user));
@@ -190,10 +193,9 @@ public class SettingsActivity extends AppCompatActivity {
                 tvResolved.setText("✔ Connecté — URL WebDAV : " + base);
                 showResult(true, "Connexion Nextcloud OK !\n\nURL enregistrée :\n" + base
                         + "\n\n" + entries.size() + " élément(s) dans le dossier.");
-            } else if (unreachable(message)) {
-                // Inutile d'essayer d'autres chemins : c'est le serveur qui ne répond pas.
-                showResult(false, friendly(message));
             } else {
+                // v5.4 : ne jamais abandonner sur « Failed to connect » :
+                // l'adresse LAN échoue en 4G/5G et la suivante (distante) réussit.
                 tryNext(candidates, i + 1, user, pass, message);
             }
         }));
@@ -215,8 +217,9 @@ public class SettingsActivity extends AppCompatActivity {
         if (e.contains("unknownhost") || e.contains("connect") || e.contains("timeout")
                 || e.contains("network") || e.contains("unreachable")) {
             return "Connexion impossible : le téléphone n'arrive pas à joindre le serveur.\n\n"
-                    + "• Connecte le téléphone au Wi-Fi de la maison (pas en 4G/5G).\n"
-                    + "• Adresse à essayer : 192.168.100.199/nextcloud\n\n"
+                    + "• Utilise l'adresse distante (marche en Wi-Fi ET 4G/5G) :\n"
+                    + "  " + WebDavClient.REMOTE_URL + "\n"
+                    + "• Vérifie que le téléphone a une connexion Internet.\n\n"
                     + "Détail : " + error;
         }
         if (e.contains("401")) {
@@ -226,7 +229,7 @@ public class SettingsActivity extends AppCompatActivity {
                     + "Détail : " + error;
         }
         if (e.contains("404")) {
-            return "Adresse introuvable.\n\n• Essaie : 192.168.100.199/nextcloud\n\n"
+            return "Adresse introuvable.\n\n• Essaie : " + WebDavClient.REMOTE_URL + "\n\n"
                     + "Détail : " + error;
         }
         if (e.contains("423")) {

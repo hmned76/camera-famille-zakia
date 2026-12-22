@@ -41,11 +41,53 @@ public class WebDavClient {
     private static final java.util.Set<String> KNOWN_FOLDERS =
             java.util.Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<String, Boolean>());
 
+    /** Adresse publique du portail famille-zakia : diffuse /nextcloud vers
+     *  Apache (127.0.0.1:80) via Tailscale Funnel.fonctionne en Wi-Fi ET 4G/5G,
+     *  sans VPN ni même réseau sur le téléphone. */
+    public static final String REMOTE_URL = "https://famille-zakia.tailcd768a.ts.net/nextcloud";
+
     private static final OkHttpClient CLIENT = new OkHttpClient.Builder()
-            .connectTimeout(10, TimeUnit.SECONDS)
-            .readTimeout(90, TimeUnit.SECONDS)
-            .writeTimeout(120, TimeUnit.SECONDS)
+            .connectTimeout(12, TimeUnit.SECONDS)
+            .readTimeout(120, TimeUnit.SECONDS)
+            .writeTimeout(180, TimeUnit.SECONDS)
             .build();
+
+    /** URL WebDAV effective : priorité à l'adresse distante (4G/5G + Wi-Fi),
+     *  sauf si l'utilisateur a validé une autre adresse non-LAN. */
+    public static String effectiveBase(CameraStore store) {
+        String user = store.ncUser();
+        String base = store.ncBase();
+        if (base != null && !base.isEmpty() && !isLanBase(base)) return base;
+        String fromUrl = buildBase(store.ncUrl(), user);
+        if (fromUrl != null && !fromUrl.isEmpty() && !isLanBase(fromUrl)) return fromUrl;
+        return buildBase(REMOTE_URL, user);
+    }
+
+    /** Vrai pour les adresses qui ne sont joignables que depuis le Wi-Fi maison. */
+    public static boolean isLanBase(String url) {
+        if (url == null) return true;
+        String u = url.toLowerCase(java.util.Locale.ROOT);
+        return u.contains("192.168.100.199") || u.contains("127.0.0.1")
+                || u.contains("localhost") || u.contains("192.168.")
+                || u.contains("10.0.") || u.contains("100.81.67.82");
+    }
+
+    /** Upload avec repli automatique vers l'adresse distante si la première échoue. */
+    public static void uploadWithFallback(CameraStore store, File local, String remotePath,
+                                          WebDavUploader.Callback cb) {
+        String primary = effectiveBase(store);
+        String fallback = buildBase(REMOTE_URL, store.ncUser());
+        new WebDavUploader(primary, store.ncUser(), store.ncPass()).upload(local, remotePath, (ok, msg) -> {
+            if (ok || primary.equals(fallback)) {
+                if (cb != null) cb.onDone(ok, msg);
+                return;
+            }
+            try {
+                CrashReporter.mark("Nextcloud: echo distant apres echec " + msg);
+            } catch (Throwable ignored) { }
+            new WebDavUploader(fallback, store.ncUser(), store.ncPass()).upload(local, remotePath, cb);
+        });
+    }
 
     /** Construit l'URL WebDAV de base à partir de la saisie utilisateur. */
     public static String buildBase(String input, String user) {

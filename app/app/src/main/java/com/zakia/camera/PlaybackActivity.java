@@ -52,9 +52,7 @@ public class PlaybackActivity extends AppCompatActivity {
 
     /** Chemin WebDAV du dossier courant. */
     private String currentUrl() {
-        String base = store.ncBase();
-        if (base == null || base.isEmpty()) base = WebDavClient.buildBase(store.ncUrl(), store.ncUser());
-        return base + currentPath;
+        return WebDavClient.effectiveBase(store) + currentPath;
     }
 
     private void load() {
@@ -67,7 +65,7 @@ public class PlaybackActivity extends AppCompatActivity {
             if (!ok) {
                 status.setText("Erreur Nextcloud : " + message
                         + "\n\nVérifie les réglages (engrenage ⚙ de l'accueil) :"
-                        + "\n- Wi-Fi/VPN vers le serveur .199"
+                        + "\n- connexion Internet (Wi-Fi ou 4G/5G)"
                         + "\n- utilisateur + mot de passe d'application");
                 return;
             }

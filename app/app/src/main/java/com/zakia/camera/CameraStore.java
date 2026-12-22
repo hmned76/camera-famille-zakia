@@ -98,7 +98,10 @@ public class CameraStore {
     public boolean isOnline(String uid) { return online.contains(uid); }
 
     // --- Réglages Nextcloud (sauvegarde /srv/camera) ---
-    public String ncUrl()  { return prefs.getString(KEY_NC_URL, ""); }
+    public String ncUrl()  {
+        String u = prefs.getString(KEY_NC_URL, "");
+        return (u == null || u.trim().isEmpty()) ? WebDavClient.REMOTE_URL : u;
+    }
     public String ncUser() { return prefs.getString(KEY_NC_USER, ""); }
     public String ncPass() { return prefs.getString(KEY_NC_PASS, ""); }
 
