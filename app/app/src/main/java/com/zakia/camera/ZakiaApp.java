@@ -315,6 +315,10 @@ public class ZakiaApp extends Application {
             if (len <= 64) for (int i = 0; i < len; i++) hex.append(String.format("%02X ", buf[i]));
             Log.d(TAG, "iLnk_CmdRecv dev=" + devId + " cmdType=" + b + " len=" + len
                     + (len <= 64 ? " data=" + hex : ""));
+            // 12293 = réponse PEER_AUDIO_PARAM_GET : utile si le son est trop aigu
+            if (b == 12293) {
+                try { CrashReporter.mark("Audio: params cam hex=" + hex); } catch (Throwable ignored) { }
+            }
         }
     }
 

@@ -241,7 +241,7 @@ public class MotionRecorderService extends Service {
                     Thread.sleep(250);
                     IlnkApiMgr.AsynCmdSend(w.uid, sit, 0, 1, null);
                     Thread.sleep(250);
-                    IlnkApiMgr.AsynCmdSend(w.uid, sit, 1, 6, new AV_ParamSetBean(6, 230));
+                    IlnkApiMgr.AsynCmdSend(w.uid, sit, 1, 6, new AV_ParamSetBean(6, 128));
                     Thread.sleep(400);
                 }
                 IntegerBean stream = new IntegerBean();

@@ -50,6 +50,9 @@ public class LiveActivity extends AppCompatActivity {
     private static final boolean ENABLE_AUDIO_CAP = false;
     private static final boolean ENABLE_AUDIO_SPEAKER = false;
     private boolean soundEnabled = true;
+    private volatile boolean audioStarted = false;
+    private volatile long lastAudioResume = 0;
+    private static final int AUDIO_GAIN = 128; // gain modéré : évite le son criard/saturé
     private int qualityIndex = 1; // HD par défaut
 
     private String uid, name;
@@ -368,6 +371,14 @@ public class LiveActivity extends AppCompatActivity {
             try {
                 int sit = sessionOf();
                 if (sit < 0) sit = 0;
+                // v5.6 : lire d'abord les paramètres audio de la caméra (codec /
+                // fréquence) pour que le décodeur OpenSL ES ne se trompe pas de
+                // sample rate (son trop aigu), puis gain modéré (128 au lieu de
+                // 230 qui saturait), avant la séquence v4.3/v4.4.
+                IlnkApiMgr.AsynCmdSend(uid, sit, 1, 7, null);
+                Thread.sleep(200);
+                IlnkApiMgr.AsynCmdSend(uid, sit, 1, 6, new AV_ParamSetBean(6, AUDIO_GAIN));
+                Thread.sleep(200);
                 CrashReporter.mark("Live: activation audio capacite");
                 IntegerBean cap = new IntegerBean();
                 cap.setValue(1);
@@ -377,12 +388,33 @@ public class LiveActivity extends AppCompatActivity {
                 spk.setValue(1);
                 IlnkApiMgr.AsynCmdSend(uid, sit, 1, 2, spk);
                 speakerOn = true;
+                audioStarted = true;
                 CameraAudio.enabled = false; // lecture native OpenSL ES, pas d'AudioTrack doublé
-                CrashReporter.mark("Live: audio active");
+                CrashReporter.mark("Live: audio active (gain " + AUDIO_GAIN + ")");
             } catch (Throwable t) {
                 Log.e(TAG, "Activation audio impossible", t);
             }
         }, "zakia-audio-on").start();
+    }
+
+    /** Le gardien vidéo renvoie parfois (1,0,1) après un trou : cela coupe
+     *  aussi le flux audio. On réactive le haut-parleur (sans toucher au micro)
+     *  si l'utilisateur ne l'a pas coupé lui-même. */
+    private void resumeAudioIfNeeded() {
+        if (!soundEnabled || !audioStarted || !speakerOn) return;
+        long now = System.currentTimeMillis();
+        if (now - lastAudioResume < 12000) return;
+        lastAudioResume = now;
+        new Thread(() -> {
+            try {
+                int sit = sessionOf();
+                if (sit < 0) sit = 0;
+                IntegerBean spk = new IntegerBean();
+                spk.setValue(1);
+                IlnkApiMgr.AsynCmdSend(uid, sit, 1, 2, spk);
+                CrashReporter.mark("Live: son relance apres reprise flux");
+            } catch (Throwable ignored) { }
+        }, "zakia-audio-resume").start();
     }
 
     /** Haut-parleur / micro : le SDK natif gère l'audio une fois la commande envoyée. */
@@ -390,9 +422,18 @@ public class LiveActivity extends AppCompatActivity {
         CrashReporter.mark("Live: bouton haut-parleur " + (on ? "ON" : "OFF"));
         new Thread(() -> {
             try {
+                int sit = sessionOf();
+                if (sit < 0) sit = 0;
+                if (on) {
+                    IntegerBean cap = new IntegerBean();
+                    cap.setValue(1);
+                    IlnkApiMgr.AsynCmdSend(uid, sit, 1, 9, cap); // capacité audio locale
+                    Thread.sleep(200);
+                }
                 IntegerBean b = new IntegerBean();
                 b.setValue(on ? 1 : 0);
-                IlnkApiMgr.AsynCmdSend(uid, sessionOf(), 1, 2, b); // haut-parleur
+                IlnkApiMgr.AsynCmdSend(uid, sit, 1, 2, b); // haut-parleur
+                if (on) audioStarted = true;
             } catch (Throwable t) {
                 Log.e(TAG, "Haut-parleur impossible", t);
             }
@@ -639,6 +680,7 @@ public class LiveActivity extends AppCompatActivity {
                                 + ") → commande vidéo seule");
                         CrashReporter.mark("Live: flux muet - commande video seule");
                         requestVideo();
+                        resumeAudioIfNeeded();
                     }
                 }
                 try { Thread.sleep(3000); } catch (InterruptedException e) { return; }
@@ -667,7 +709,7 @@ public class LiveActivity extends AppCompatActivity {
                 Thread.sleep(250);
                 IlnkApiMgr.AsynCmdSend(uid, sit, 0, 1, null);    // paramètres exploitant
                 Thread.sleep(250);
-                IlnkApiMgr.AsynCmdSend(uid, sit, 1, 6, new AV_ParamSetBean(6, 230)); // sortie audio
+                IlnkApiMgr.AsynCmdSend(uid, sit, 1, 6, new AV_ParamSetBean(6, AUDIO_GAIN)); // sortie audio
                 Thread.sleep(400);
             } catch (Throwable t) {
                 Log.e(TAG, "Initialisation impossible", t);
