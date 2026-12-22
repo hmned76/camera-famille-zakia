@@ -158,28 +158,13 @@ if ($authed && ($_GET['action'] ?? '') === 'liveimg') {
 }
 
 /* ------------------------------- Rendu --------------------------------- */
-$cameras = [];
+$folders = [];
 if ($authed) {
-    $seen = [];
-    // 1) caméras qui répondent à la découverte ONVIF
-    foreach (onvif_discover() as $ip) {
-        $cameras[] = ['ip' => $ip, 'online' => camera_online($ip, $CAMERA_PORTS), 'tag' => 'ONVIF'];
-        $seen[$ip] = true;
-    }
-    // 2) toutes les caméras reliées au routeur (ports caméra ouverts),
-    //    y compris celles qui ne répondent pas au multicast ONVIF
-    foreach (lan_scan($LAN_PREFIX, $CAMERA_PORTS) as $ip) {
-        if (isset($seen[$ip]) || !looks_like_camera($ip)) continue;
-        $seen[$ip] = true;
-        $cameras[] = ['ip' => $ip, 'online' => camera_online($ip, $CAMERA_PORTS), 'tag' => 'LAN'];
-    }
+    // Le portail Zakia ne montre que les dossiers des 3 caméras P2P autorisées.
+    // Pas de découverte ONVIF/LAN : elle peut faire apparaître des appareils
+    // sans rapport et leur attribuer un faux état rouge/vert.
     $folders = nextcloud_list($NEXTCLOUD);
-
-    // masquer les caméras non fonctionnelles (liste gérée dans admin.php)
     $HIDDEN = $HIDDEN_CAMERAS ?? [];
-    $cameras = array_values(array_filter($cameras, function ($c) use ($HIDDEN) {
-        return !in_array($c['ip'], $HIDDEN, true);
-    }));
     $folders = array_values(array_filter($folders, function ($f) use ($HIDDEN) {
         return !in_array($f, $HIDDEN, true);
     }));
@@ -304,24 +289,6 @@ if ($authed) {
         Ouvre ce site sur ton téléphone, puis utilise « Ajouter à l'écran d'accueil ».
       </p>
     </div>
-  </div>
-
-  <div class="card">
-    <h2 style="margin-top:0">Caméras sur le routeur</h2>
-    <?php if (!$cameras): ?>
-      <p class="muted">Aucune caméra ONVIF détectée pour l'instant. (Les caméras P2P n'apparaissent ici que si elles exposent ONVIF.)</p>
-    <?php else: ?>
-      <?php foreach ($cameras as $c): ?>
-        <div class="cam">
-          <div class="led <?= $c['online'] ? 'on' : 'off' ?>"></div>
-          <div style="flex:1">
-            <b>Caméra <?= htmlspecialchars($c['ip']) ?></b><br>
-            <span class="muted"><?= $c['online'] ? 'En ligne' : 'Hors ligne' ?></span>
-          </div>
-          <span class="tag"><?= htmlspecialchars($c['tag']) ?></span>
-        </div>
-      <?php endforeach; ?>
-    <?php endif; ?>
   </div>
 
   <div class="card">
