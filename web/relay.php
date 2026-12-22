@@ -390,10 +390,11 @@ if ($action === 'still') {
     $age = live_age($DIR, $cam);
     live_request_reconnect($DIR, $cam, $age);
     $f = live_jpg($DIR, $cam);
-    // On sert TOUT DE SUITE la dernière image locale, même un peu ancienne :
-    // la page s'affiche sans attendre (le téléphone est réveillé juste après).
-    // Sans cela, chaque essai pouvait attendre Nextcloud 3 s → site « lent ».
-    if (is_file($f) && filesize($f) > 200 && $age <= 300) {
+    // On sert TOUT DE SUITE la dernière image locale, même très ancienne :
+    // en 4G/5G le repli Nextcloud (3 tentatives x 3 s) faisait attendre
+    // plusieurs secondes avant d'afficher quoi que ce soit. Le site affiche
+    // l'âge pour que l'utilisateur voie si l'image est fraèche.
+    if (is_file($f) && filesize($f) > 200) {
         header('Content-Type: image/jpeg');
         header('Cache-Control: no-store, no-cache, must-revalidate');
         header('X-Zakia-Age: ' . (int)$age);
@@ -402,9 +403,7 @@ if ($action === 'still') {
         readfile($f);
         exit;
     }
-    // Repli : dernière photo poussée par le téléphone vers Nextcloud.
-    // « apercu.jpg » remplace « live.jpg » (cet ancien nom est resté verrouillé
-    // dans Nextcloud → HTTP 423). On garde live.jpg en dernier recours.
+    // Repli seulement s'il n'y a AUCUNE image locale (caméra jamais poussée).
     if (!empty($NEXTCLOUD['pass'])) {
         foreach (['apercu.jpg', 'apercu-accueil.jpg', 'live.jpg'] as $nom) {
             $url = $NEXTCLOUD['base'] . rawurlencode($cam) . '/' . $nom;
@@ -412,7 +411,8 @@ if ($action === 'still') {
             curl_setopt_array($ch, [
                 CURLOPT_RETURNTRANSFER => true,
                 CURLOPT_USERPWD => $NEXTCLOUD['user'] . ':' . $NEXTCLOUD['pass'],
-                CURLOPT_TIMEOUT => 3,
+                CURLOPT_TIMEOUT => 2,
+                CURLOPT_CONNECTTIMEOUT => 2,
             ]);
             $data = curl_exec($ch);
             $code = curl_getinfo($ch, CURLINFO_HTTP_CODE);
