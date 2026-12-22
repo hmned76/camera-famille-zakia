@@ -147,11 +147,18 @@ function nextcloud_list(array $nc): array {
     curl_close($ch);
     if ($code !== 207 || !$res) return [];
     $out = [];
+    $seen = [];
     if (preg_match_all('#<[a-zA-Z]+:href>([^<]+)</[a-zA-Z]+:href>#', $res, $m)) {
         foreach ($m[1] as $href) {
             $href = rtrim($href, '/');
             $name = urldecode(basename($href));
             if ($name === 'Camera' || $name === '') continue;
+            // Un seul dossier par caméra : « salle TV » et « salle  TV » (2 espaces)
+            // sont le même dossier (ancien doublon Nextcloud) → on garde le premier
+            // renvoyé par WebDAV, soit le nom canonique « salle  TV » de l'APK.
+            $key = strtolower(preg_replace('/\s+/', ' ', trim($name)));
+            if (isset($seen[$key])) continue;
+            $seen[$key] = true;
             $out[] = $name;
         }
     }

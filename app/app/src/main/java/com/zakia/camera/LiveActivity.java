@@ -2,6 +2,7 @@ package com.zakia.camera;
 
 import android.Manifest;
 import android.content.pm.PackageManager;
+import android.media.AudioManager;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -52,7 +53,7 @@ public class LiveActivity extends AppCompatActivity {
     private boolean soundEnabled = true;
     private volatile boolean audioStarted = false;
     private volatile long lastAudioResume = 0;
-    private static final int AUDIO_GAIN = 128; // gain modéré : évite le son criard/saturé
+    private int savedMediaVolume = -1; // volume système avant adoucissement du son
     private int qualityIndex = 1; // HD par défaut
 
     private String uid, name;
@@ -371,14 +372,9 @@ public class LiveActivity extends AppCompatActivity {
             try {
                 int sit = sessionOf();
                 if (sit < 0) sit = 0;
-                // v5.6 : lire d'abord les paramètres audio de la caméra (codec /
-                // fréquence) pour que le décodeur OpenSL ES ne se trompe pas de
-                // sample rate (son trop aigu), puis gain modéré (128 au lieu de
-                // 230 qui saturait), avant la séquence v4.3/v4.4.
-                IlnkApiMgr.AsynCmdSend(uid, sit, 1, 7, null);
-                Thread.sleep(200);
-                IlnkApiMgr.AsynCmdSend(uid, sit, 1, 6, new AV_ParamSetBean(6, AUDIO_GAIN));
-                Thread.sleep(200);
+                // v5.7 : SÉQUENCE EXACTE v4.3/v4.4 — UNIQUEMENT (1,9,1) puis
+                // (1,2,1). Les commandes (1,7)/(1,6) ajoutées en v5.6 perturbaient
+                // le moteur audio natif et coupaient les 2 autres caméras.
                 CrashReporter.mark("Live: activation audio capacite");
                 IntegerBean cap = new IntegerBean();
                 cap.setValue(1);
@@ -390,7 +386,21 @@ public class LiveActivity extends AppCompatActivity {
                 speakerOn = true;
                 audioStarted = true;
                 CameraAudio.enabled = false; // lecture native OpenSL ES, pas d'AudioTrack doublé
-                CrashReporter.mark("Live: audio active (gain " + AUDIO_GAIN + ")");
+                // Adoucir les pics aigus côté Android UNIQUEMENT si le volume
+                // média est trop haut (jamais l'augmenter, restauré à la fermeture).
+                try {
+                    AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
+                    if (am != null) {
+                        int cur = am.getStreamVolume(AudioManager.STREAM_MUSIC);
+                        int max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+                        int soft = Math.min(cur, (int) Math.round(max * 0.60));
+                        if (soft < cur) {
+                            savedMediaVolume = cur;
+                            am.setStreamVolume(AudioManager.STREAM_MUSIC, soft, 0);
+                        }
+                    }
+                } catch (Throwable ignored) { }
+                CrashReporter.mark("Live: audio active");
             } catch (Throwable t) {
                 Log.e(TAG, "Activation audio impossible", t);
             }
@@ -398,12 +408,12 @@ public class LiveActivity extends AppCompatActivity {
     }
 
     /** Le gardien vidéo renvoie parfois (1,0,1) après un trou : cela coupe
-     *  aussi le flux audio. On réactive le haut-parleur (sans toucher au micro)
-     *  si l'utilisateur ne l'a pas coupé lui-même. */
+     *  aussi le flux audio. On renvoie UNIQUEMENT le haut-parleur (1,2,1),
+     *  sans (1,9,1) ni (1,6) qui désynchronisent les autres caméras. */
     private void resumeAudioIfNeeded() {
         if (!soundEnabled || !audioStarted || !speakerOn) return;
         long now = System.currentTimeMillis();
-        if (now - lastAudioResume < 12000) return;
+        if (now - lastAudioResume < 25000) return;
         lastAudioResume = now;
         new Thread(() -> {
             try {
@@ -422,17 +432,9 @@ public class LiveActivity extends AppCompatActivity {
         CrashReporter.mark("Live: bouton haut-parleur " + (on ? "ON" : "OFF"));
         new Thread(() -> {
             try {
-                int sit = sessionOf();
-                if (sit < 0) sit = 0;
-                if (on) {
-                    IntegerBean cap = new IntegerBean();
-                    cap.setValue(1);
-                    IlnkApiMgr.AsynCmdSend(uid, sit, 1, 9, cap); // capacité audio locale
-                    Thread.sleep(200);
-                }
                 IntegerBean b = new IntegerBean();
                 b.setValue(on ? 1 : 0);
-                IlnkApiMgr.AsynCmdSend(uid, sit, 1, 2, b); // haut-parleur
+                IlnkApiMgr.AsynCmdSend(uid, sessionOf(), 1, 2, b); // haut-parleur
                 if (on) audioStarted = true;
             } catch (Throwable t) {
                 Log.e(TAG, "Haut-parleur impossible", t);
@@ -709,7 +711,7 @@ public class LiveActivity extends AppCompatActivity {
                 Thread.sleep(250);
                 IlnkApiMgr.AsynCmdSend(uid, sit, 0, 1, null);    // paramètres exploitant
                 Thread.sleep(250);
-                IlnkApiMgr.AsynCmdSend(uid, sit, 1, 6, new AV_ParamSetBean(6, AUDIO_GAIN)); // sortie audio
+                IlnkApiMgr.AsynCmdSend(uid, sit, 1, 6, new AV_ParamSetBean(6, 230)); // sortie audio
                 Thread.sleep(400);
             } catch (Throwable t) {
                 Log.e(TAG, "Initialisation impossible", t);
@@ -773,6 +775,13 @@ public class LiveActivity extends AppCompatActivity {
         SiteCommands.unregister(name, siteCmdHandler);
         TalkPlayer.stop();
         CameraAudio.stop(); // ne jamais laisser le son de la caméra en arrière-plan
+        if (savedMediaVolume >= 0) {
+            try {
+                AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
+                if (am != null) am.setStreamVolume(AudioManager.STREAM_MUSIC, savedMediaVolume, 0);
+            } catch (Throwable ignored) { }
+            savedMediaVolume = -1;
+        }
         super.onDestroy();
         MotionRecorderService.suspendedUid = null; // le service reprend sa surveillance
         if (videoListener != null) ZakiaApp.removeVideoListener(videoListener);
