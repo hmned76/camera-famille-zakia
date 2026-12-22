@@ -20,6 +20,10 @@ public class ZakiaApp extends Application {
 
     private static final String TAG = "ZakiaApp";
     private static volatile boolean sdkReady = false;
+    private final java.util.concurrent.ConcurrentHashMap<String, String> audioCameraNames =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    private final java.util.Set<String> loggedAudioRelay =
+            java.util.concurrent.ConcurrentHashMap.newKeySet();
 
     /** Gestionnaire P2P d'YSxLite (liste des caméras + statuts du serveur). */
     public static volatile IlnkP2pNodesMgr nodesMgr;
@@ -276,13 +280,46 @@ public class ZakiaApp extends Application {
         if (buf != null) vidLog(5, "DataRecv", buf.length);
     }
 
+    /** Résout uniquement les 3 UIDs autorisés, sans jamais relayer d'appareil LAN/étranger. */
+    private String audioCameraName(String devId) {
+        if (devId == null) return null;
+        String uid = devId.trim().toUpperCase(java.util.Locale.ROOT);
+        if (!uid.equals("PTZD156189HOKOU") && !uid.equals("PTZD157159LZYDD")
+                && !uid.equals("PTZD140081SPMEP")) return null;
+        String cached = audioCameraNames.get(uid);
+        if (cached != null) return cached;
+        String fallback = uid.equals("PTZD156189HOKOU") ? "cuisine"
+                : uid.equals("PTZD157159LZYDD") ? "salle  TV" : "salon";
+        try {
+            for (CameraStore.Cam cam : new CameraStore(this).list()) {
+                if (cam.uid != null && uid.equalsIgnoreCase(cam.uid) && cam.name != null
+                        && !cam.name.trim().isEmpty()) {
+                    fallback = cam.name.trim();
+                    break;
+                }
+            }
+        } catch (Throwable ignored) { }
+        audioCameraNames.put(uid, fallback);
+        return fallback;
+    }
+
     public void iLnk_DataBlock(String devId, int a, int b, int c, byte[] buf, int d, int e, int f, int g, int h) {
         // Types du SDK (IlnkConstant$CbDataType) : 0=H264, 1=YUV420P, 2=MJPG, 3=H265,
         // 4/5=lecture distante/locale, 6=audio, 255=custom
         vidDataType(c, d);
         if (c == 6 && buf != null && d > 0) {
-            // Type 6 = audio brut de la caméra. On le joue nous-mêmes avec
-            // AudioTrack : aucune commande SDK audio dangereuse nécessaire.
+            // Type 6 = audio brut de la caméra. Le SDK natif garde sa lecture
+            // locale ; on ne relaie les octets au site que si quelqu'un regarde.
+            String camName = audioCameraName(devId);
+            if (camName != null) {
+                RelayPusher.pushAudio(camName, buf, d);
+                if (loggedAudioRelay.add(devId)) {
+                    Log.i(TAG, "Première trame audio relayable pour " + camName + " len=" + d);
+                    try { CrashReporter.mark("Audio site: premiere trame recue " + camName + " len=" + d); }
+                    catch (Throwable ignored) { }
+                }
+            }
+            // AudioTrack reste désactivé en v5.7+ : évite le double son natif.
             CameraAudio.feed(buf, d);
         }
         if (c == 0 && buf != null && d > 0) {

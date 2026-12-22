@@ -131,6 +131,7 @@ $mode = (($_GET['mode'] ?? '') === 'stream') ? 'stream' : 'still';
       <button id="btnLamp" class="needs-phone">💡 Lampe (flash)</button>
       <button id="btnIr" class="needs-phone">🌙 Vision nuit</button>
       <button id="btnTalk" class="needs-phone">🎤 Parler</button>
+      <button id="btnListen" class="needs-phone">🔊 Écouter le son de la caméra</button>
       <button id="btnRotate">🔄 Rotation 0°</button>
       <button id="btnMode" title="Choisir le mode d'affichage">
         <?= $mode === 'stream' ? '⚡ Mode économe (4G/5G)' : '🎞️ Flux continu (Wi-Fi)' ?>
@@ -138,6 +139,7 @@ $mode = (($_GET['mode'] ?? '') === 'stream') ? 'stream' : 'still';
     </div>
   </div>
   <p class="muted" id="phoneState">Vérification du téléphone…</p>
+  <p class="muted" id="audioStatus" role="status">Le son est coupé jusqu’à ce que tu appuies sur « Écouter ».</p>
   <p class="muted" id="cmdStatus"></p>
 
   <p class="muted" style="margin-top:2px" id="hint">
@@ -280,7 +282,7 @@ function setPhoneState(online) {
     el.classList.toggle('offline', online === false);
     el.textContent = online === true
       ? '✅ Téléphone connecté — les commandes sont actives.'
-      : '⚠️ App non à jour sur le téléphone : installe l’APK v5.7 (lien sur l’accueil). '
+      : '⚠️ App non à jour sur le téléphone : installe l’APK v5.8 (lien sur l’accueil). '
         + 'Les boutons Lampe / Position / Parler sont désactivés tant que l’app n’est pas ouverte.';
   }
   document.querySelectorAll('.needs-phone').forEach(b => b.classList.toggle('off', online === false));
@@ -300,7 +302,7 @@ setInterval(checkPhone, 4000);
 function sendCmd(c) {
   if (!CAM) return;
   if (phoneOnline === false) {
-    cmdStatus('⚠️ Impossible : l’app du téléphone n’est pas à jour (installe l’APK v5.7).');
+    cmdStatus('⚠️ Impossible : l’app du téléphone n’est pas à jour (installe l’APK v5.8).');
     return;
   }
   const url = 'relay.php?action=cmd&cam=' + encodeURIComponent(CAM)
@@ -403,6 +405,104 @@ if (liveImg) {
 }
 window.addEventListener('resize', applyRotation);
 
+/* ---------------------- Écoute caméra (G.711 A-law → navigateur) -------- */
+let camAudioCtx = null, camAudioTimer = null, camAudioCursor = 0;
+let camAudioNextTime = 0, camAudioBusy = false, camAudioLastAt = 0, camAudioLatest = true;
+const listenBtn = document.getElementById('btnListen');
+const audioStatus = document.getElementById('audioStatus');
+
+function decodeAlawByte(value) {
+  let a = value ^ 0x55;
+  let sample = (a & 0x0f) << 4;
+  const segment = (a & 0x70) >> 4;
+  if (segment === 0) sample += 8;
+  else sample += 0x108;
+  sample <<= segment;
+  return ((a & 0x80) ? sample : -sample) / 32768;
+}
+
+function playCameraAudio(base64) {
+  const raw = atob(base64);
+  if (!raw.length || !camAudioCtx) return;
+  const pcm = camAudioCtx.createBuffer(1, raw.length, 8000);
+  const samples = pcm.getChannelData(0);
+  for (let i = 0; i < raw.length; i++) samples[i] = decodeAlawByte(raw.charCodeAt(i));
+  const source = camAudioCtx.createBufferSource();
+  source.buffer = pcm;
+  source.connect(camAudioCtx.destination);
+  const now = camAudioCtx.currentTime;
+  if (camAudioNextTime < now) camAudioNextTime = now + 0.035;
+  source.start(camAudioNextTime);
+  camAudioNextTime += pcm.duration;
+}
+
+async function pollCameraAudio() {
+  if (!camAudioCtx || camAudioBusy) return;
+  if (document.hidden) { camAudioTimer = setTimeout(pollCameraAudio, 300); return; }
+  camAudioBusy = true;
+  try {
+    const url = 'relay.php?action=audio&cam=' + encodeURIComponent(CAM)
+      + '&after=' + camAudioCursor + (camAudioLatest ? '&latest=1' : '')
+      + '&t=' + Date.now();
+    const response = await fetch(url, { cache: 'no-store' });
+    if (!response.ok) throw new Error('HTTP ' + response.status);
+    const result = await response.json();
+    camAudioLatest = false;
+    for (const item of (result.items || [])) {
+      if (item.seq > camAudioCursor) camAudioCursor = item.seq;
+      playCameraAudio(item.data);
+      camAudioLastAt = Date.now();
+    }
+    if (audioStatus && Date.now() - camAudioLastAt > 2500)
+      audioStatus.textContent = 'En attente du son : vérifie que l’app passerelle est ouverte sur cette caméra.';
+    else if (audioStatus && camAudioLastAt)
+      audioStatus.textContent = '🔊 Son reçu en direct.';
+  } catch (err) {
+    if (audioStatus) audioStatus.textContent = 'Écoute interrompue (' + err.message + '). Réessaie.';
+    stopCameraAudio();
+  } finally {
+    camAudioBusy = false;
+    if (camAudioCtx) camAudioTimer = setTimeout(pollCameraAudio, 100);
+  }
+}
+
+async function toggleCameraAudio() {
+  if (camAudioCtx) { stopCameraAudio(); return; }
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if (!AC) { if (audioStatus) audioStatus.textContent = 'Ce navigateur ne prend pas en charge l’audio.'; return; }
+  try {
+    camAudioCtx = new AC();
+    await camAudioCtx.resume();
+    camAudioCursor = 0;
+    camAudioNextTime = camAudioCtx.currentTime;
+    camAudioLastAt = 0;
+    camAudioLatest = true;
+    if (listenBtn) listenBtn.textContent = '⏹ Arrêter le son';
+    if (audioStatus) audioStatus.textContent = 'Connexion au son de la caméra…';
+    pollCameraAudio();
+  } catch (err) {
+    if (audioStatus) audioStatus.textContent = 'Impossible de démarrer le son : ' + err.message;
+    stopCameraAudio();
+  }
+}
+
+function stopCameraAudio() {
+  const wasListening = !!camAudioCtx;
+  if (camAudioTimer) clearTimeout(camAudioTimer);
+  camAudioTimer = null;
+  camAudioBusy = false;
+  if (camAudioCtx) { try { camAudioCtx.close(); } catch (_) {} }
+  camAudioCtx = null;
+  if (wasListening && CAM) {
+    fetch('relay.php?action=audio_stop&cam=' + encodeURIComponent(CAM),
+          { cache: 'no-store', keepalive: true }).catch(() => {});
+  }
+  if (listenBtn) listenBtn.textContent = '🔊 Écouter le son de la caméra';
+  if (audioStatus) audioStatus.textContent = 'Le son est coupé.';
+}
+if (listenBtn) listenBtn.addEventListener('click', toggleCameraAudio);
+window.addEventListener('beforeunload', stopCameraAudio);
+
 /* ---------------------- Parler (message vocal) ---------------------- */
 let talkRec = null, talkTimer = null, talkStart = 0;
 
@@ -436,7 +536,7 @@ async function startTalk(ev) {
   if (ev) ev.preventDefault();
   if (talkRec) return;
   if (phoneOnline === false) {
-    cmdStatus('⚠️ Installe l’APK v5.7 sur le téléphone pour pouvoir parler.');
+    cmdStatus('⚠️ Installe l’APK v5.8 sur le téléphone pour pouvoir parler.');
     return;
   }
   const btn = document.getElementById('btnTalk');

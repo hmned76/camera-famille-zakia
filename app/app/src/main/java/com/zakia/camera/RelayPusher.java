@@ -4,6 +4,7 @@ import android.util.Log;
 
 import org.json.JSONArray;
 
+import java.io.ByteArrayOutputStream;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashSet;
@@ -45,9 +46,10 @@ public final class RelayPusher {
     // Clé partagée avec web/config.local.php ($RELAY_KEY) — injectée au build
     private static final String KEY = "12cc9cfff7e3b8fe4ef849af07e6e477";
     /** Version de l'app, visible dans les journaux du serveur (diagnostic). */
-    public static final String APP_VER = "5.7";
+    public static final String APP_VER = "5.8";
 
     private static final MediaType JPEG = MediaType.parse("image/jpeg");
+    private static final MediaType AUDIO = MediaType.parse("application/octet-stream");
     private static final long MIN_INTERVAL_WIFI_MS = 350;  // ~3 images/s sur Wi‑Fi
     private static final long MIN_INTERVAL_MOBILE_MS = 650; // ~1,5 image/s en 4G/5G
 
@@ -56,6 +58,12 @@ public final class RelayPusher {
 
     private static final ConcurrentHashMap<String, Long> LAST = new ConcurrentHashMap<>();
     private static final ConcurrentHashMap<String, Boolean> BUSY = new ConcurrentHashMap<>();
+    /** Audio caméra : regroupe les petites trames G.711 en paquets de ~100 ms. */
+    private static final Map<String, ByteArrayOutputStream> AUDIO_BUFFERS = new ConcurrentHashMap<>();
+    private static final Map<String, Long> AUDIO_LAST = new ConcurrentHashMap<>();
+    private static final Set<String> AUDIO_BUSY = ConcurrentHashMap.newKeySet();
+    private static final Set<String> AUDIO_WANTED = ConcurrentHashMap.newKeySet();
+    private static final Object AUDIO_LOCK = new Object();
 
     /** Caméras connues (remplies dès qu'une image est poussée). */
     private static final Set<String> KNOWN = ConcurrentHashMap.newKeySet();
@@ -96,6 +104,7 @@ public final class RelayPusher {
         onWifi = wifi;
         activeBase = BASE_PUBLIC;
         wanted = false;
+        AUDIO_WANTED.clear();
         LAST.clear();
         try { CLIENT.connectionPool().evictAll(); } catch (Throwable ignored) { }
     }
@@ -159,6 +168,34 @@ public final class RelayPusher {
         return new ArrayList<>(s);
     }
 
+    private static String relaySafe(String value) {
+        return value == null ? "" : value.trim().replaceAll("[^A-Za-z0-9]+", "_").replaceAll("^_+|_+$", "");
+    }
+
+    /** N'envoie le son que pour la caméra dont le visiteur a cliqué « Écouter ». */
+    private static void updateAudioWanted() {
+        boolean ok = false;
+        for (String base : bases()) {
+            try (Response response = CLIENT.newCall(new Request.Builder()
+                    .url(base + "?action=audio_need&key=" + KEY)
+                    .build()).execute()) {
+                String body = response.body() != null ? response.body().string() : "[]";
+                JSONArray arr = new JSONArray(body);
+                Set<String> current = ConcurrentHashMap.newKeySet();
+                for (int i = 0; i < arr.length(); i++) {
+                    String key = relaySafe(arr.optString(i, ""));
+                    if (!key.isEmpty()) current.add(key);
+                }
+                AUDIO_WANTED.clear();
+                AUDIO_WANTED.addAll(current);
+                activeBase = base;
+                ok = true;
+                break;
+            } catch (Throwable ignored) { }
+        }
+        if (!ok) AUDIO_WANTED.clear();
+    }
+
     /**
      * Démarre la surveillance : demande au serveur si quelqu'un regarde le
      * direct (économie batterie) et récupère les commandes du site.
@@ -194,6 +231,8 @@ public final class RelayPusher {
                     wanted = false;
                     activeBase = BASE_PUBLIC; // on retentera l'URL publique en premier
                 }
+                if (wanted) updateAudioWanted();
+                else AUDIO_WANTED.clear();
                 try { Thread.sleep(needIntervalMs()); } catch (InterruptedException e) { return; }
             }
         }, "relay-need-poller");
@@ -221,7 +260,11 @@ public final class RelayPusher {
     public static void stop() {
         enabled = false;
         wanted = false;
+        AUDIO_WANTED.clear();
         LAST.clear();
+        synchronized (AUDIO_LOCK) {
+            for (ByteArrayOutputStream buffer : AUDIO_BUFFERS.values()) buffer.reset();
+        }
     }
 
     /** Envoie une image du flux (jpg[0..len]) vers le site. */
@@ -253,6 +296,55 @@ public final class RelayPusher {
             @Override public void onResponse(Call call, Response response) {
                 response.close();
                 BUSY.put(folder, false);
+            }
+        });
+    }
+
+    /** Relaye les trames audio reçues du SDK, uniquement quand un visiteur
+     *  regarde le direct. Les octets sont du G.711 A-law et restent éphémères. */
+    public static void pushAudio(String cameraName, byte[] data, int len) {
+        if (!enabled || data == null || len <= 0) return;
+        final String folder = PlaybackActivity.safeFolderName(cameraName);
+        final String key = relaySafe(folder);
+        if (!wanted || !AUDIO_WANTED.contains(key)) {
+            synchronized (AUDIO_LOCK) {
+                ByteArrayOutputStream old = AUDIO_BUFFERS.get(folder);
+                if (old != null) old.reset();
+            }
+            return;
+        }
+        KNOWN.add(folder);
+        byte[] chunk = null;
+        synchronized (AUDIO_LOCK) {
+            if (!wanted || !enabled || !AUDIO_WANTED.contains(key)) return;
+            ByteArrayOutputStream buffer = AUDIO_BUFFERS.computeIfAbsent(folder, k -> new ByteArrayOutputStream());
+            buffer.write(data, 0, Math.min(len, data.length));
+            long now = System.currentTimeMillis();
+            long prev = AUDIO_LAST.getOrDefault(folder, 0L);
+            // Au plus ~100 ms de latence. Si le réseau est lent, on regroupe
+            // jusqu'à 1 s au lieu d'empiler des milliers de requêtes.
+            if (buffer.size() > 8000) {
+                buffer.reset(); // une perte courte vaut mieux qu'un son en retard
+                AUDIO_LAST.put(folder, now);
+                return;
+            }
+            if (now - prev < 100 || buffer.size() < 160) return;
+            if (AUDIO_BUSY.contains(folder)) return;
+            chunk = buffer.toByteArray();
+            buffer.reset();
+            AUDIO_BUSY.add(folder);
+            AUDIO_LAST.put(folder, now);
+        }
+        if (chunk == null) return;
+        String url = activeBase + "?action=audio_push&key=" + KEY + "&cam=" + android.net.Uri.encode(folder);
+        Request req = new Request.Builder().url(url).post(RequestBody.create(chunk, AUDIO)).build();
+        CLIENT.newCall(req).enqueue(new Callback() {
+            @Override public void onFailure(Call call, java.io.IOException e) {
+                synchronized (AUDIO_LOCK) { AUDIO_BUSY.remove(folder); }
+            }
+            @Override public void onResponse(Call call, Response response) {
+                response.close();
+                synchronized (AUDIO_LOCK) { AUDIO_BUSY.remove(folder); }
             }
         });
     }

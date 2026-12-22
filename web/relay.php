@@ -184,6 +184,91 @@ if ($action === 'push') {
     echo 'ok'; exit;
 }
 
+/* ---------------------- AUDIO caméra → site ----------------------------- */
+/* Liste les écoutes explicitement demandées par les sessions web actives. */
+if ($action === 'audio_need') {
+    if (!live_key_ok($RELAY_KEY)) { http_response_code(403); echo '[]'; exit; }
+    $active = [];
+    foreach (glob($DIR . '/*.audiowatch') ?: [] as $wf) {
+        $at = (float)@file_get_contents($wf);
+        if ($at > 0 && microtime(true) - $at <= 12) {
+            $active[] = basename($wf, '.audiowatch');
+        } else {
+            @unlink($wf);
+        }
+    }
+    header('Content-Type: application/json');
+    header('Cache-Control: no-store');
+    echo json_encode(array_values(array_unique($active))); exit;
+}
+
+/* Audio G.711 en paquets courts, gardé uniquement en RAM (10 s max). */
+if ($action === 'audio_push') {
+    if (!live_key_ok($RELAY_KEY)) { http_response_code(403); echo 'forbidden'; exit; }
+    if ($cam === '' || strlen($cam) > 64) { http_response_code(400); echo 'cam'; exit; }
+    // N'accepter de l'audio que lorsqu'un visiteur a explicitement activé
+    // « Écouter » pour cette caméra (marqueur renouvelé pendant l'écoute).
+    $watchFile = $DIR . '/' . live_safe($cam) . '.audiowatch';
+    $watchAt = (float)@file_get_contents($watchFile);
+    if ($watchAt <= 0 || microtime(true) - $watchAt > 12) { http_response_code(204); exit; }
+    $body = file_get_contents('php://input');
+    if ($body === false || strlen($body) < 80 || strlen($body) > 16000) {
+        http_response_code(400); echo 'audio'; exit;
+    }
+    $audioDir = $DIR . '/audio';
+    if (!is_dir($audioDir)) @mkdir($audioDir, 0775, true);
+    $safe = live_safe($cam);
+    $seq = (int)floor(microtime(true) * 1000000);
+    $file = $audioDir . '/' . $safe . '-' . $seq . '.bin';
+    $tmp = $file . '.' . getmypid() . '.tmp';
+    if (@file_put_contents($tmp, $body, LOCK_EX) !== strlen($body) || !@rename($tmp, $file)) {
+        @unlink($tmp); http_response_code(500); echo 'write'; exit;
+    }
+    foreach (glob($audioDir . '/' . $safe . '-*.bin') ?: [] as $old) {
+        if (time() - (int)@filemtime($old) > 10) @unlink($old);
+    }
+    header('Cache-Control: no-store');
+    echo 'ok'; exit;
+}
+
+/* Arrêt explicite de l'écoute ; si la page disparaît brutalement, le marqueur expire en 12 s. */
+if ($action === 'audio_stop') {
+    if (!relay_authed()) { http_response_code(403); exit; }
+    if ($cam !== '') @unlink($DIR . '/' . live_safe($cam) . '.audiowatch');
+    header('Cache-Control: no-store');
+    echo 'ok'; exit;
+}
+
+/* Le navigateur récupère les dernières trames seulement après un clic explicite. */
+if ($action === 'audio') {
+    if (!relay_authed()) { http_response_code(403); exit; }
+    if ($cam === '') { http_response_code(400); exit; }
+    @file_put_contents($DIR . '/' . live_safe($cam) . '.audiowatch', sprintf('%.6f', microtime(true)), LOCK_EX);
+    $audioDir = $DIR . '/audio';
+    $safe = live_safe($cam);
+    $files = glob($audioDir . '/' . $safe . '-*.bin') ?: [];
+    sort($files, SORT_STRING);
+    $latestOnly = ($_GET['latest'] ?? '') === '1';
+    $after = max(0, (int)($_GET['after'] ?? 0));
+    $items = [];
+    $maxSeq = $after;
+    foreach ($files as $f) {
+        if (time() - (int)@filemtime($f) > 10) { @unlink($f); continue; }
+        if (!preg_match('/-(\d+)\.bin$/', $f, $m)) continue;
+        $seq = (int)$m[1];
+        if (!$latestOnly && $seq <= $after) continue;
+        $bytes = @file_get_contents($f);
+        if ($bytes === false || $bytes === '') continue;
+        $items[] = ['seq' => $seq, 'data' => base64_encode($bytes)];
+        $maxSeq = max($maxSeq, $seq);
+    }
+    if ($latestOnly && count($items) > 1) $items = [end($items)];
+    if (count($items) > 50) $items = array_slice($items, -50);
+    header('Content-Type: application/json');
+    header('Cache-Control: no-store');
+    echo json_encode(['items' => $items, 'cursor' => $maxSeq]); exit;
+}
+
 /* -------------------- NEED : le téléphone doit-il envoyer ? ------------ */
 if ($action === 'need') {
     $key = (string)($_GET['key'] ?? '');
