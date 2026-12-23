@@ -129,6 +129,7 @@ public class MotionRecorderService extends Service {
         for (CameraStore.Cam c : store.list()) {
             if (!CameraStore.isP2pUid(c.uid)) continue;
             watches.putIfAbsent(c.uid.toUpperCase(), new Watch(c.uid, c.name));
+            RelayPusher.seedKnown(c.name); // pour recevoir reconnect/cmd même sans image
         }
         Log.i(TAG, "Surveillance de " + watches.size() + " caméra(s)");
 

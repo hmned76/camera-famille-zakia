@@ -67,6 +67,14 @@ public final class RelayPusher {
 
     /** Caméras connues (remplies dès qu'une image est poussée). */
     private static final Set<String> KNOWN = ConcurrentHashMap.newKeySet();
+
+    /** Déclare une caméra connue même si aucune image n'a encore été poussée
+     *  (permet de recevoir les commandes site/reconnect dès le démarrage). */
+    public static void seedKnown(String cameraName) {
+        if (cameraName == null) return;
+        String folder = PlaybackActivity.safeFolderName(cameraName);
+        if (!folder.isEmpty()) KNOWN.add(folder);
+    }
     /** Messages vocaux pas encore remis à un gestionnaire de caméra. */
     private static final Map<String, byte[]> PENDING_TALK = new ConcurrentHashMap<>();
 
