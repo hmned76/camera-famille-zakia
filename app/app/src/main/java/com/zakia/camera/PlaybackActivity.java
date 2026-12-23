@@ -2,6 +2,7 @@ package com.zakia.camera;
 
 import android.content.Intent;
 import android.net.Uri;
+import android.util.Log;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -39,6 +40,8 @@ public class PlaybackActivity extends AppCompatActivity {
     private int loadGeneration = 0;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private TextView motionState;
+    private Button btnConvert;
+    private volatile boolean converting = false;
 
     private final Runnable statusRefresh = new Runnable() {
         @Override public void run() {
@@ -71,9 +74,11 @@ public class PlaybackActivity extends AppCompatActivity {
         Button server = findViewById(R.id.btn_server_recordings);
         Button phone = findViewById(R.id.btn_phone_recordings);
         Button refresh = findViewById(R.id.btn_refresh_recordings);
+        btnConvert = findViewById(R.id.btn_convert_avi);
         server.setOnClickListener(v -> { localMode = false; currentPath = ""; load(); });
         phone.setOnClickListener(v -> { localMode = true; currentPath = ""; load(); });
         refresh.setOnClickListener(v -> load());
+        btnConvert.setOnClickListener(v -> askConvertAll());
 
         load();
     }
@@ -102,6 +107,7 @@ public class PlaybackActivity extends AppCompatActivity {
     private void load() {
         final int request = ++loadGeneration;
         TextView status = findViewById(R.id.tv_status);
+        if (btnConvert != null) btnConvert.setVisibility(View.GONE);
         if (localMode) {
             loadLocal(status);
             return;
@@ -150,10 +156,13 @@ public class PlaybackActivity extends AppCompatActivity {
 
     private void loadLocal(TextView status) {
         File dir = new File(getExternalFilesDir(""), "clips");
-        File[] files = dir.listFiles((d, filename) -> filename.toLowerCase(Locale.ROOT).endsWith(".avi")
-                && filename.startsWith(localPrefix()));
+        File[] files = dir.listFiles((d, filename) -> {
+            String low = filename.toLowerCase(Locale.ROOT);
+            return (low.endsWith(".avi") || low.endsWith(".mp4")) && filename.startsWith(localPrefix());
+        });
         List<WebDavClient.Entry> items = new ArrayList<>();
         long totalBytes = 0;
+        int aviCount = 0;
         if (files != null) {
             for (File file : files) {
                 WebDavClient.Entry e = new WebDavClient.Entry();
@@ -164,14 +173,17 @@ public class PlaybackActivity extends AppCompatActivity {
                 e.localFile = file;
                 items.add(e);
                 totalBytes += file.length();
+                if (e.name.toLowerCase(Locale.ROOT).endsWith(".avi")) aviCount++;
             }
         }
         Collections.sort(items, (a, b) -> Long.compare(b.localFile.lastModified(), a.localFile.lastModified()));
         showItems(items);
+        btnConvert.setVisibility(aviCount > 0 ? View.VISIBLE : View.GONE);
         status.setText(items.isEmpty()
                 ? "Aucun clip local pour cette caméra."
                 : items.size() + " clip(s) sur ce téléphone — " + (totalBytes / 1024 / 1024) + " Mo. "
-                    + "Ils peuvent aussi exister sur Nextcloud.");
+                    + (aviCount > 0 ? "\n" + aviCount + " ancien(s) AVI MJPEG : touche un clip pour le convertir en MP4, "
+                            + "ou utilise le bouton ci-dessus." : "\nMP4 H.264 : lisibles directement par le téléphone."));
     }
 
     private String localPrefix() {
@@ -242,8 +254,10 @@ public class PlaybackActivity extends AppCompatActivity {
             h.info.setText(details);
             h.delete.setVisibility(directory ? View.GONE : View.VISIBLE);
             h.itemView.setOnClickListener(v -> {
-                if (!directory) open(e);
-                else {
+                if (!directory) {
+                    if (e.localFile != null && isAvi(e.name)) askConvertOrOpen(e.localFile, e.name);
+                    else open(e);
+                } else {
                     currentPath = (currentPath.isEmpty() ? "" : currentPath + "/") + e.name + "/";
                     localMode = false;
                     load();
@@ -327,8 +341,139 @@ public class PlaybackActivity extends AppCompatActivity {
         Toast.makeText(this, "Téléchargement du clip…", Toast.LENGTH_SHORT).show();
         WebDavClient.download(e.href, store.ncUser(), store.ncPass(), dest, (ok, message) -> runOnUiThread(() -> {
             if (!ok) { Toast.makeText(this, "Échec : " + message, Toast.LENGTH_LONG).show(); return; }
-            openFile(dest);
+            if (isAvi(dest.getName())) askConvertOrOpen(dest, e.name);
+            else openFile(dest);
         }));
+    }
+
+    private static boolean isAvi(String name) {
+        return name != null && name.toLowerCase(Locale.ROOT).endsWith(".avi");
+    }
+
+    private static File mp4For(File avi) {
+        String n = avi.getName();
+        return new File(avi.getParentFile(), n.substring(0, n.length() - 4) + ".mp4");
+    }
+
+    /** Conversion AVI MJPEG → MP4 H.264, sans toucher au fichier d'origine. */
+    private static boolean convertAviToMp4(File avi, File mp4) {
+        File tmp = new File(mp4.getParentFile(), mp4.getName() + ".part");
+        try (MjpegAviReader reader = new MjpegAviReader(avi)) {
+            Mp4Writer.write(tmp, reader::nextJpeg, 640, 480, MotionRecorderService.FPS);
+            if (mp4.exists() || !tmp.renameTo(mp4)) {
+                tmp.delete();
+                return true; // déjà converti
+            }
+            return true;
+        } catch (Throwable t) {
+            Log.w("PlaybackActivity", "Conversion MP4 impossible : " + avi.getName(), t);
+            tmp.delete();
+            return false;
+        }
+    }
+
+    private void askConvertOrOpen(File avi, String displayName) {
+        File mp4 = mp4For(avi);
+        if (mp4.exists() && mp4.length() > 1000) {
+            openFile(mp4);
+            return;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Clip AVI (MJPEG)")
+                .setMessage("Les téléphones Android ne lisent généralement pas ce format AVI. "
+                        + "Le convertir en MP4 (H.264) pour le regarder ?\n\n" + displayName)
+                .setPositiveButton("Convertir en MP4", (d, w) -> convertOne(avi, true))
+                .setNeutralButton("Ouvrir tel quel", (d, w) -> openFile(avi))
+                .setNegativeButton("Annuler", null)
+                .show();
+    }
+
+    private void convertOne(File avi, boolean playAfter) {
+        if (converting) { Toast.makeText(this, "Une conversion est déjà en cours", Toast.LENGTH_SHORT).show(); return; }
+        converting = true;
+        final File mp4 = mp4For(avi);
+        Toast.makeText(this, "Conversion en MP4…", Toast.LENGTH_LONG).show();
+        new Thread(() -> {
+            boolean ok = convertAviToMp4(avi, mp4);
+            runOnUiThread(() -> {
+                converting = false;
+                if (!ok) {
+                    Toast.makeText(this, "Conversion impossible — ouverture de l'AVI", Toast.LENGTH_LONG).show();
+                    if (playAfter) openFile(avi);
+                    return;
+                }
+                if (!playAfter) { load(); return; }
+                new AlertDialog.Builder(this)
+                        .setTitle("MP4 prêt")
+                        .setMessage("Lire le clip vidéo ? Tu peux aussi supprimer l'ancien AVI pour libérer de la place.")
+                        .setPositiveButton("Lire + supprimer l'AVI", (d, w) -> {
+                            if (avi.delete()) load();
+                            openFile(mp4);
+                        })
+                        .setNeutralButton("Lire (garder l'AVI)", (d, w) -> { load(); openFile(mp4); })
+                        .setNegativeButton("Plus tard", (d, w) -> load())
+                        .show();
+            });
+        }, "zakia-avi-convert").start();
+    }
+
+    private void askConvertAll() {
+        if (converting) { Toast.makeText(this, "Une conversion est déjà en cours", Toast.LENGTH_SHORT).show(); return; }
+        File dir = new File(getExternalFilesDir(""), "clips");
+        File[] avis = dir.listFiles((d, fn) -> isAvi(fn) && fn.startsWith(localPrefix()));
+        if (avis == null || avis.length == 0) { Toast.makeText(this, "Aucun AVI à convertir", Toast.LENGTH_SHORT).show(); return; }
+        new AlertDialog.Builder(this)
+                .setTitle("Convertir " + avis.length + " clip(s) AVI ?")
+                .setMessage("Ils seront convertis en MP4 H.264, lisibles par le téléphone et Nextcloud. "
+                        + "La conversion peut prendre plusieurs minutes. Les AVI ne sont pas supprimés automatiquement.")
+                .setPositiveButton("Convertir", (d, w) -> convertAll(avis))
+                .setNegativeButton("Annuler", null)
+                .show();
+    }
+
+    private void convertAll(File[] avis) {
+        converting = true;
+        btnConvert.setEnabled(false);
+        TextView status = findViewById(R.id.tv_status);
+        final ArrayList<File> converted = new ArrayList<>();
+        new Thread(() -> {
+            int done = 0;
+            for (File avi : avis) {
+                File mp4 = mp4For(avi);
+                if (mp4.exists() && mp4.length() > 1000) {
+                    converted.add(avi);
+                    done++;
+                    continue;
+                }
+                boolean ok = convertAviToMp4(avi, mp4);
+                if (ok) converted.add(avi);
+                done++;
+                final int n = done;
+                runOnUiThread(() -> status.setText("Conversion MP4 : " + n + " / " + avis.length
+                        + " — " + converted.size() + " réussi(s). Ne ferme pas l'écran."));
+            }
+            runOnUiThread(() -> {
+                converting = false;
+                btnConvert.setEnabled(true);
+                load();
+                if (converted.isEmpty()) {
+                    Toast.makeText(this, "Aucune conversion réussie", Toast.LENGTH_LONG).show();
+                    return;
+                }
+                new AlertDialog.Builder(this)
+                        .setTitle("Conversion terminée")
+                        .setMessage(converted.size() + " clip(s) MP4 prêt(s). Supprimer les anciens AVI "
+                                + "correspondants pour libérer de la place sur le téléphone ?")
+                        .setPositiveButton("Supprimer les AVI", (d, w) -> {
+                            int deleted = 0;
+                            for (File avi : converted) if (avi.delete()) deleted++;
+                            Toast.makeText(this, deleted + " AVI supprimé(s)", Toast.LENGTH_LONG).show();
+                            load();
+                        })
+                        .setNegativeButton("Garder les AVI", null)
+                        .show();
+            });
+        }, "zakia-avi-batch").start();
     }
 
     private void openFile(File file) {

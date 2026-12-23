@@ -37,7 +37,7 @@ public class MjpegAviWriter {
         int hdrlSize = 4 + 8 + 56 + 8 + strlSize;
         long idx1Size = 16L * n;
 
-        long riffSize = 8 + (8 + hdrlSize) + (8 + headerSize) + (8 + idx1Size);
+        long riffSize = 4 + (8 + hdrlSize) + (8 + headerSize) + (8 + idx1Size);
 
         writeFour(out, "RIFF");
         writeLE32(out, (int) riffSize);
@@ -77,8 +77,8 @@ public class MjpegAviWriter {
         writeLE16(out, 0);       // wPriority
         writeLE16(out, 0);       // wLanguage
         writeLE32(out, 0);       // dwInitialFrames
-        writeLE32(out, fps);     // dwScale
-        writeLE32(out, 1);       // dwRate  → fps = dwRate/dwScale... inversé : dwRate/dwScale = fps
+        writeLE32(out, 1);       // dwScale
+        writeLE32(out, fps);     // dwRate  → fps = dwRate/dwScale
         writeLE32(out, 0);      // dwStart
         writeLE32(out, n);       // dwLength (trames)
         writeLE32(out, w * 3);   // dwSuggestedBufferSize
@@ -94,7 +94,7 @@ public class MjpegAviWriter {
         writeLE32(out, h);        // biHeight
         writeLE16(out, 1);        // biPlanes
         writeLE16(out, 24);       // biBitCount
-        writeLE32(out, 0);        // biCompression (MJPG géré par le fourcc)
+        writeLE32(out, 0x47504A4D); // biCompression = 'MJPG'
         writeLE32(out, w * h * 3);// biSizeImage
         for (int i = 0; i < 4; i++) writeLE32(out, 0); // résolution/ppm/réservés
 

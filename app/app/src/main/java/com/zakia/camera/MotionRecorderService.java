@@ -29,8 +29,8 @@ import java.util.concurrent.ConcurrentHashMap;
  * ENREGISTREMENT SUR DÉTECTION DE MOUVEMENT (le « reste à faire n°2 » du projet) :
  * - surveille le flux MJPEG de chaque caméra (session P2P du gestionnaire)
  * - détection de mouvement par comparaison d'images (MotionDetector)
- * - clip AVI d'environ 15 s → upload automatique Nextcloud
- *   Camera/<nom caméra>/<date>/clip_HHmmss.avi
+ * - clip MP4 H.264 d'environ 15 s → upload automatique Nextcloud
+ *   Camera/<nom caméra>/<date>/clip_HHmmss.mp4
  * - service au premier plan : continue quand l'app est fermée.
  */
 public class MotionRecorderService extends Service {
@@ -38,7 +38,7 @@ public class MotionRecorderService extends Service {
     private static final String TAG = "MotionRecorder";
     private static final int CLIP_MS = 15000;      // durée du clip après détection
     private static final int COOLDOWN_MS = 30000;  // pause entre deux clips
-    private static final int FPS = 3;             // cadence des caméras PTZD
+    public static final int FPS = 3;              // cadence des caméras PTZD
 
     /** Une surveillance par caméra. */
     static class Watch {
@@ -479,21 +479,32 @@ public class MotionRecorderService extends Service {
                 String time = new SimpleDateFormat("HHmmss", Locale.FRANCE).format(new Date());
                 File dir = new File(getExternalFilesDir(""), "clips");
                 if (!dir.exists()) dir.mkdirs();
-                File avi = new File(dir, "clip_" + w.name.replaceAll("[^A-Za-z0-9]", "") + "_" + time + ".avi");
-                try (FileOutputStream os = new FileOutputStream(avi)) {
-                    MjpegAviWriter.write(os, frames, 640, 480, FPS);
+                File clip = new File(dir, "clip_" + w.name.replaceAll("[^A-Za-z0-9]", "") + "_" + time + ".mp4");
+                try {
+                    Mp4Writer.write(clip, new Mp4Writer.FrameSource() {
+                        int i = 0;
+                        @Override public byte[] nextJpeg() { return i < frames.size() ? frames.get(i++) : null; }
+                    }, 640, 480, FPS);
+                } catch (Throwable mp4Error) {
+                    // Repli AVI MJPEG si l'encodeur H.264 du téléphone échoue.
+                    Log.w(TAG, "MP4 indisponible, repli AVI : " + mp4Error.getMessage());
+                    if (clip.exists()) clip.delete();
+                    clip = new File(dir, "clip_" + w.name.replaceAll("[^A-Za-z0-9]", "") + "_" + time + ".avi");
+                    try (FileOutputStream os = new FileOutputStream(clip)) {
+                        MjpegAviWriter.write(os, frames, 640, 480, FPS);
+                    }
                 }
-                Log.i(TAG, "Clip enregistré : " + avi.getAbsolutePath() + " (" + frames.size() + " trames)");
+                Log.i(TAG, "Clip enregistré : " + clip.getAbsolutePath() + " (" + frames.size() + " trames)");
 
                 // upload Nextcloud : Camera/<caméra>/<date>/clip_HHmmss.avi
                 // (adresse distante fonctionnelle en Wi-Fi comme en 4G/5G)
                 if (store.ncPass().isEmpty()) {
-                    Log.w(TAG, "Nextcloud non configuré — clip gardé localement : " + avi.getName());
+                    Log.w(TAG, "Nextcloud non configuré — clip gardé localement : " + clip.getName());
                     ACTIVE_UPLOADS.remove(stateKey(w.name));
                     return;
                 }
-                String remote = PlaybackActivity.safeFolderName(w.name) + "/" + date + "/" + avi.getName();
-                WebDavClient.uploadWithFallback(store, avi, remote, (ok, msg) -> {
+                String remote = PlaybackActivity.safeFolderName(w.name) + "/" + date + "/" + clip.getName();
+                WebDavClient.uploadWithFallback(store, clip, remote, (ok, msg) -> {
                     Log.i(TAG, "Upload " + (ok ? "OK" : "ÉCHEC") + " : " + remote + " (" + msg + ")");
                     ACTIVE_UPLOADS.remove(stateKey(w.name));
                 });

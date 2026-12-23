@@ -227,6 +227,7 @@ function startStillMode() {
       const r = await fetch(base + '&t=' + Date.now(), { cache: 'no-store', signal: ctrl.signal });
       clearTimeout(to);
       if (!r.ok) throw new Error('HTTP ' + r.status);
+      const ageSec = parseInt(r.headers.get('X-Zakia-Age') || '0', 10);
       const blob = await r.blob();
       if (!blob || blob.size < 200) throw new Error('image vide');
       const url = URL.createObjectURL(blob);
@@ -234,7 +235,11 @@ function startStillMode() {
       img.onload = () => { if (old) URL.revokeObjectURL(old); };
       img.src = url;
       lastUrl = url;
-      if (failures > 0) setHint(defaultHint);
+      if (r.headers.get('X-Zakia-Stale') === '1') {
+        const min = Math.round(ageSec / 60);
+        setHint('⚠️ Image ancienne (' + (min >= 1 ? min + ' min' : ageSec + ' s')
+          + ') : cette caméra n’envoie plus de flux. Vérifie son Wi-Fi/Internet ou redémarre-la.');
+      } else if (failures > 0) setHint(defaultHint);
       failures = 0;
       const ms = performance.now() - t0;
       // Adaptation : réseau lent → cadence plus douce, réseau rapide → plus fluide.
@@ -282,7 +287,7 @@ function setPhoneState(online) {
     el.classList.toggle('offline', online === false);
     el.textContent = online === true
       ? '✅ Téléphone connecté — les commandes sont actives.'
-      : '⚠️ App non à jour sur le téléphone : installe l’APK v5.9 (lien sur l’accueil). '
+      : '⚠️ App non à jour sur le téléphone : installe l’APK v6.0 (lien sur l’accueil). '
         + 'Les boutons Lampe / Position / Parler sont désactivés tant que l’app n’est pas ouverte.';
   }
   document.querySelectorAll('.needs-phone').forEach(b => b.classList.toggle('off', online === false));
@@ -302,7 +307,7 @@ setInterval(checkPhone, 4000);
 function sendCmd(c) {
   if (!CAM) return;
   if (phoneOnline === false) {
-    cmdStatus('⚠️ Impossible : l’app du téléphone n’est pas à jour (installe l’APK v5.9).');
+    cmdStatus('⚠️ Impossible : l’app du téléphone n’est pas à jour (installe l’APK v6.0).');
     return;
   }
   const url = 'relay.php?action=cmd&cam=' + encodeURIComponent(CAM)
@@ -536,7 +541,7 @@ async function startTalk(ev) {
   if (ev) ev.preventDefault();
   if (talkRec) return;
   if (phoneOnline === false) {
-    cmdStatus('⚠️ Installe l’APK v5.9 sur le téléphone pour pouvoir parler.');
+    cmdStatus('⚠️ Installe l’APK v6.0 sur le téléphone pour pouvoir parler.');
     return;
   }
   const btn = document.getElementById('btnTalk');

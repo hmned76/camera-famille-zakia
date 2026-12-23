@@ -54,3 +54,11 @@ Le dépôt GitHub est public. Ne pas ajouter à ce dépôt l’APK actuel ni une
 - Deux vues permettent de parcourir les clips du téléphone et de Nextcloud ; les dossiers WebDAV sont maintenant inclus dans le parcours.
 - Lecture des clips locaux, actualisation automatique de la liste et suppression unitaire après confirmation, sur le téléphone ou sur Nextcloud.
 - Compilation v5.9 réussie. Aucun fichier existant n’a été effacé automatiquement.
+
+## Clips MP4 et diagnostic du 23 décembre 2026
+
+- Les anciens clips sont en **AVI MJPEG** (`MjpegAviWriter`) : changer seulement l’extension ne les rend pas lisibles par la galerie Android, qui ne prend pas en charge ce codec. Le `MjpegAviWriter` a été corrigé (fourcc `MJPG`, `dwScale/dwRate`, taille RIFF) pour les lecteurs PC/VLC.
+- **v6.0** : les nouveaux clips sont écrits en **MP4 H.264** (`Mp4Writer`, encodeur `MediaCodec` + `MediaMuxer`, horodatage basé sur le fps), avec repli AVI si l’encodeur du téléphone échoue.
+- `MjpegAviReader` lit les AVI MJPEG existants ; l’écran Lecture permet de convertir **un clip ou tous les clips AVI** en MP4, puis de supprimer les AVI convertis **après confirmation** pour libérer de l’espace. Aucun fichier n’est supprimé automatiquement.
+- Le site affiche désormais l’âge de la dernière image (`X-Zakia-Age` / `X-Zakia-Stale`) pour distinguer une image figée d’un direct actif.
+- Diagnostic du 23 décembre : le téléphone passerelle (v5.9) joignait le relais toutes les 1,5–3 s — le lien téléphone ↔ serveur fonctionnait. Les traces SDK montraient **cuisine en ligne** (statut 10, première image MJPEG reçue à 12:39), **salon hors ligne** (statut 4 / `-6`), et **salle TV sans première image** lors de l’ouverture du Live à 12:39:57. Le problème des deux caméras sans image vient donc du lien caméra ↔ serveur P2P (Wi-Fi/Internet des caméras), pas du site ni du lien téléphone.

@@ -66,6 +66,18 @@
             android:contentDescription="Actualiser" />
     </LinearLayout>
 
+    <Button
+        android:id="@+id/btn_convert_avi"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="8dp"
+        android:layout_marginEnd="8dp"
+        android:minHeight="44dp"
+        android:text="⇄ Convertir les clips AVI en MP4 (lisibles par le téléphone)"
+        android:textAllCaps="false"
+        android:textSize="12sp"
+        android:visibility="gone" />
+
     <TextView
         android:id="@+id/tv_status"
         android:layout_width="match_parent"
