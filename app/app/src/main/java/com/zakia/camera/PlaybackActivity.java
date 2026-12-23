@@ -361,15 +361,18 @@ public class PlaybackActivity extends AppCompatActivity {
     /** Conversion AVI MJPEG → MP4 H.264, sans toucher au fichier d'origine. */
     private static boolean convertAviToMp4(File avi, File mp4) {
         File tmp = new File(mp4.getParentFile(), mp4.getName() + ".part");
+        CrashReporter.mark("Conv: début " + avi.getName() + " (" + (avi.length() / 1024) + " Ko)");
         try (MjpegAviReader reader = new MjpegAviReader(avi)) {
             Mp4Writer.write(tmp, reader::nextJpeg, 640, 480, MotionRecorderService.FPS);
             if (mp4.exists() || !tmp.renameTo(mp4)) {
                 tmp.delete();
                 return true; // déjà converti
             }
+            CrashReporter.mark("Conv: OK " + mp4.getName() + " (" + (mp4.length() / 1024) + " Ko)");
             return true;
         } catch (Throwable t) {
             Log.w("PlaybackActivity", "Conversion MP4 impossible : " + avi.getName(), t);
+            CrashReporter.mark("Conv: ECHEC " + avi.getName() + " : " + t);
             tmp.delete();
             return false;
         }
@@ -395,8 +398,10 @@ public class PlaybackActivity extends AppCompatActivity {
         String remote = safeFolderName(name) + "/" + date + "/" + mp4.getName();
         final boolean[] result = new boolean[1];
         final CountDownLatch latch = new CountDownLatch(1);
+        CrashReporter.mark("Conv: envoi " + remote);
         WebDavClient.uploadWithFallback(store, mp4, remote, (ok, msg) -> {
             result[0] = ok;
+            CrashReporter.mark("Conv: upload " + (ok ? "OK " : "ECHEC ") + remote + " : " + msg);
             if (!ok) Log.w("PlaybackActivity", "Envoi MP4 échoué " + remote + " : " + msg);
             latch.countDown();
         });
@@ -559,13 +564,11 @@ public class PlaybackActivity extends AppCompatActivity {
 
     private void openFile(File file) {
         try {
-            Uri uri = FileProvider.getUriForFile(this, getPackageName() + ".fileprovider", file);
-            Intent intent = new Intent(Intent.ACTION_VIEW)
-                    .setDataAndType(uri, "video/*")
-                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            startActivity(intent);
+            CrashReporter.mark("Lecture clip " + file.getName() + " (" + (file.length() / 1024) + " Ko)");
+            startActivity(new Intent(this, VideoPlayerActivity.class)
+                    .putExtra("path", file.getAbsolutePath()));
         } catch (Exception ex) {
-            Toast.makeText(this, "Aucun lecteur vidéo : " + ex.getMessage(), Toast.LENGTH_LONG).show();
+            Toast.makeText(this, "Lecture impossible : " + ex.getMessage(), Toast.LENGTH_LONG).show();
         }
     }
 }

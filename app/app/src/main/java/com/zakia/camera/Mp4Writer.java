@@ -40,6 +40,7 @@ public final class Mp4Writer {
         try {
             codec = MediaCodec.createEncoderByType(MIME);
             int colorFormat = pickColorFormat(codec);
+            CrashReporter.mark("MP4: encodeur format=" + colorFormat + " " + width + "x" + height);
             MediaFormat fmt = MediaFormat.createVideoFormat(MIME, width, height);
             fmt.setInteger(MediaFormat.KEY_COLOR_FORMAT, colorFormat);
             fmt.setInteger(MediaFormat.KEY_BIT_RATE, BITRATE);
@@ -91,6 +92,7 @@ public final class Mp4Writer {
             }
             if (!mux.started) throw new IOException("piste MP4 non créée");
             muxer.stop();
+            CrashReporter.mark("MP4: " + count + " trames, " + out.length() + " o");
         } catch (RuntimeException e) {
             throw new IOException("encodage H.264 impossible : " + e.getMessage(), e);
         } finally {

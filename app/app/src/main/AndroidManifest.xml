@@ -68,6 +68,10 @@
             android:name=".PlaybackActivity"
             android:exported="false" />
 
+        <activity
+            android:name=".VideoPlayerActivity"
+            android:exported="false" />
+
         <service
             android:name=".MotionRecorderService"
             android:exported="false"
