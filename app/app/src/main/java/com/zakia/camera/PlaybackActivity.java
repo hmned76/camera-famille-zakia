@@ -28,6 +28,10 @@ import java.util.Collections;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /** Clips de mouvement sur Nextcloud ou conservés localement sur le téléphone. */
 public class PlaybackActivity extends AppCompatActivity {
@@ -254,10 +258,8 @@ public class PlaybackActivity extends AppCompatActivity {
             h.info.setText(details);
             h.delete.setVisibility(directory ? View.GONE : View.VISIBLE);
             h.itemView.setOnClickListener(v -> {
-                if (!directory) {
-                    if (e.localFile != null && isAvi(e.name)) askConvertOrOpen(e.localFile, e.name);
-                    else open(e);
-                } else {
+                if (!directory) open(e);
+                else {
                     currentPath = (currentPath.isEmpty() ? "" : currentPath + "/") + e.name + "/";
                     localMode = false;
                     load();
@@ -332,7 +334,8 @@ public class PlaybackActivity extends AppCompatActivity {
 
     private void open(WebDavClient.Entry e) {
         if (e.localFile != null) {
-            openFile(e.localFile);
+            if (isAvi(e.name)) askConvertOrOpen(e.localFile, e.name, dateFromHref(null));
+            else openFile(e.localFile);
             return;
         }
         File dir = new File(getCacheDir(), "clips");
@@ -341,7 +344,7 @@ public class PlaybackActivity extends AppCompatActivity {
         Toast.makeText(this, "Téléchargement du clip…", Toast.LENGTH_SHORT).show();
         WebDavClient.download(e.href, store.ncUser(), store.ncPass(), dest, (ok, message) -> runOnUiThread(() -> {
             if (!ok) { Toast.makeText(this, "Échec : " + message, Toast.LENGTH_LONG).show(); return; }
-            if (isAvi(dest.getName())) askConvertOrOpen(dest, e.name);
+            if (isAvi(dest.getName())) askConvertOrOpen(dest, e.name, dateFromHref(e.href));
             else openFile(dest);
         }));
     }
@@ -372,40 +375,105 @@ public class PlaybackActivity extends AppCompatActivity {
         }
     }
 
-    private void askConvertOrOpen(File avi, String displayName) {
+    /** Date du dossier Nextcloud (ex: .../2026-12-21/clip.avi), sinon date du fichier. */
+    private static String dateFromHref(String href) {
+        if (href != null) {
+            Matcher m = Pattern.compile("/(\\d{4}-\\d{2}-\\d{2})/").matcher(href);
+            if (m.find()) return m.group(1);
+        }
+        return null;
+    }
+
+    private static String dateOf(File avi, String dateHint) {
+        if (dateHint != null) return dateHint;
+        return new SimpleDateFormat("yyyy-MM-dd", Locale.FRANCE).format(new Date(avi.lastModified()));
+    }
+
+    /** Envoie le MP4 converti vers Nextcloud (Wi-Fi ou 4G/5G) ; bloque jusqu'au résultat. */
+    private boolean uploadConverted(File mp4, String date) {
+        if (store.ncPass().isEmpty()) return false;
+        String remote = safeFolderName(name) + "/" + date + "/" + mp4.getName();
+        final boolean[] result = new boolean[1];
+        final CountDownLatch latch = new CountDownLatch(1);
+        WebDavClient.uploadWithFallback(store, mp4, remote, (ok, msg) -> {
+            result[0] = ok;
+            if (!ok) Log.w("PlaybackActivity", "Envoi MP4 échoué " + remote + " : " + msg);
+            latch.countDown();
+        });
+        try { latch.await(180, TimeUnit.SECONDS); } catch (InterruptedException ignored) { }
+        return result[0];
+    }
+
+    private static final class Converted {
+        final File avi, mp4;
+        final boolean uploaded;
+        Converted(File avi, File mp4, boolean uploaded) {
+            this.avi = avi; this.mp4 = mp4; this.uploaded = uploaded;
+        }
+    }
+
+    private void askConvertOrOpen(File avi, String displayName, String dateHint) {
         File mp4 = mp4For(avi);
         if (mp4.exists() && mp4.length() > 1000) {
+            uploadIfNeeded(mp4, dateOf(avi, dateHint));
             openFile(mp4);
             return;
         }
+        String note = store.ncPass().isEmpty()
+                ? "\n\nNextcloud n’est pas configuré sur ce téléphone (Réglages ⚙ → Tester) : le MP4 restera local."
+                : "\n\nLe MP4 sera aussi envoyé automatiquement sur Nextcloud.";
         new AlertDialog.Builder(this)
                 .setTitle("Clip AVI (MJPEG)")
                 .setMessage("Les téléphones Android ne lisent généralement pas ce format AVI. "
-                        + "Le convertir en MP4 (H.264) pour le regarder ?\n\n" + displayName)
-                .setPositiveButton("Convertir en MP4", (d, w) -> convertOne(avi, true))
+                        + "Le convertir en MP4 (H.264) pour le regarder ?" + note + "\n\n" + displayName)
+                .setPositiveButton("Convertir en MP4", (d, w) -> convertOne(avi, dateHint))
                 .setNeutralButton("Ouvrir tel quel", (d, w) -> openFile(avi))
                 .setNegativeButton("Annuler", null)
                 .show();
     }
 
-    private void convertOne(File avi, boolean playAfter) {
+    private void uploadIfNeeded(File mp4, String date) {
+        if (store.ncPass().isEmpty()) return;
+        new Thread(() -> {
+            boolean ok = uploadConverted(mp4, date);
+            runOnUiThread(() -> Toast.makeText(this,
+                    ok ? "MP4 envoyé sur Nextcloud" : "Envoi Nextcloud impossible — le MP4 reste sur le téléphone",
+                    Toast.LENGTH_LONG).show());
+        }, "zakia-mp4-upload").start();
+    }
+
+    private void convertOne(File avi, String dateHint) {
         if (converting) { Toast.makeText(this, "Une conversion est déjà en cours", Toast.LENGTH_SHORT).show(); return; }
         converting = true;
         final File mp4 = mp4For(avi);
-        Toast.makeText(this, "Conversion en MP4…", Toast.LENGTH_LONG).show();
+        final boolean hasNc = !store.ncPass().isEmpty();
+        Toast.makeText(this, hasNc ? "Conversion MP4 puis envoi sur Nextcloud…" : "Conversion en MP4…",
+                Toast.LENGTH_LONG).show();
         new Thread(() -> {
             boolean ok = convertAviToMp4(avi, mp4);
+            boolean uploaded = ok && hasNc && uploadConverted(mp4, dateOf(avi, dateHint));
             runOnUiThread(() -> {
                 converting = false;
                 if (!ok) {
                     Toast.makeText(this, "Conversion impossible — ouverture de l'AVI", Toast.LENGTH_LONG).show();
-                    if (playAfter) openFile(avi);
+                    openFile(avi);
                     return;
                 }
-                if (!playAfter) { load(); return; }
+                if (hasNc && !uploaded) {
+                    new AlertDialog.Builder(this)
+                            .setTitle("MP4 prêt — envoi Nextcloud raté")
+                            .setMessage("Le MP4 est lisible sur le téléphone, mais l’envoi au serveur a échoué. "
+                                    + "L’AVI d’origine est conservé.\n\n" + avi.getName())
+                            .setPositiveButton("Lire le MP4", (d, w) -> { load(); openFile(mp4); })
+                            .setNeutralButton("Réessayer l’envoi", (d, w) -> uploadIfNeeded(mp4, dateOf(avi, dateHint)))
+                            .setNegativeButton("Fermer", (d, w) -> load())
+                            .show();
+                    return;
+                }
                 new AlertDialog.Builder(this)
-                        .setTitle("MP4 prêt")
-                        .setMessage("Lire le clip vidéo ? Tu peux aussi supprimer l'ancien AVI pour libérer de la place.")
+                        .setTitle("MP4 prêt" + (hasNc ? " et envoyé sur Nextcloud" : ""))
+                        .setMessage("Lire le clip vidéo ? Tu peux aussi supprimer l'ancien AVI du téléphone "
+                                + "pour libérer de la place.")
                         .setPositiveButton("Lire + supprimer l'AVI", (d, w) -> {
                             if (avi.delete()) load();
                             openFile(mp4);
@@ -422,10 +490,14 @@ public class PlaybackActivity extends AppCompatActivity {
         File dir = new File(getExternalFilesDir(""), "clips");
         File[] avis = dir.listFiles((d, fn) -> isAvi(fn) && fn.startsWith(localPrefix()));
         if (avis == null || avis.length == 0) { Toast.makeText(this, "Aucun AVI à convertir", Toast.LENGTH_SHORT).show(); return; }
+        String note = store.ncPass().isEmpty()
+                ? "\n\nNextcloud n’est pas configuré sur ce téléphone (Réglages ⚙ → Tester) : seuls les MP4 locaux seront créés."
+                : "\n\nChaque MP4 converti sera envoyé sur Nextcloud (Wi-Fi ou 4G/5G).";
         new AlertDialog.Builder(this)
                 .setTitle("Convertir " + avis.length + " clip(s) AVI ?")
                 .setMessage("Ils seront convertis en MP4 H.264, lisibles par le téléphone et Nextcloud. "
-                        + "La conversion peut prendre plusieurs minutes. Les AVI ne sont pas supprimés automatiquement.")
+                        + "La conversion et l’envoi peuvent prendre plusieurs minutes. "
+                        + "Les AVI ne sont pas supprimés automatiquement." + note)
                 .setPositiveButton("Convertir", (d, w) -> convertAll(avis))
                 .setNegativeButton("Annuler", null)
                 .show();
@@ -435,38 +507,47 @@ public class PlaybackActivity extends AppCompatActivity {
         converting = true;
         btnConvert.setEnabled(false);
         TextView status = findViewById(R.id.tv_status);
-        final ArrayList<File> converted = new ArrayList<>();
+        final boolean hasNc = !store.ncPass().isEmpty();
+        final ArrayList<Converted> readyToDelete = new ArrayList<>();
+        final ArrayList<File> notUploaded = new ArrayList<>();
         new Thread(() -> {
-            int done = 0;
+            int done = 0, sent = 0;
             for (File avi : avis) {
                 File mp4 = mp4For(avi);
+                boolean uploaded = false;
                 if (mp4.exists() && mp4.length() > 1000) {
-                    converted.add(avi);
-                    done++;
-                    continue;
+                    uploaded = !hasNc || uploadConverted(mp4, dateOf(avi, null));
+                } else if (convertAviToMp4(avi, mp4)) {
+                    uploaded = !hasNc || uploadConverted(mp4, dateOf(avi, null));
                 }
-                boolean ok = convertAviToMp4(avi, mp4);
-                if (ok) converted.add(avi);
+                if (uploaded) { readyToDelete.add(new Converted(avi, mp4, true)); sent++; }
+                else notUploaded.add(avi);
                 done++;
-                final int n = done;
-                runOnUiThread(() -> status.setText("Conversion MP4 : " + n + " / " + avis.length
-                        + " — " + converted.size() + " réussi(s). Ne ferme pas l'écran."));
+                final int n = done, up = sent;
+                runOnUiThread(() -> status.setText("Conversion" + (hasNc ? " + envoi Nextcloud" : "")
+                        + " : " + n + " / " + avis.length + " — " + up + " sur le serveur. Ne ferme pas l'écran."));
             }
             runOnUiThread(() -> {
                 converting = false;
                 btnConvert.setEnabled(true);
                 load();
-                if (converted.isEmpty()) {
-                    Toast.makeText(this, "Aucune conversion réussie", Toast.LENGTH_LONG).show();
+                if (readyToDelete.isEmpty()) {
+                    Toast.makeText(this, "Aucun MP4 prêt à supprimer : vérifie la connexion Nextcloud",
+                            Toast.LENGTH_LONG).show();
                     return;
+                }
+                String msg = readyToDelete.size() + " clip(s) MP4 prêt(s)"
+                        + (hasNc ? " et envoyé(s) sur Nextcloud" : " sur le téléphone")
+                        + ".\nSupprimer les anciens AVI correspondants pour libérer de la place ?";
+                if (!notUploaded.isEmpty()) {
+                    msg += "\n\n" + notUploaded.size() + " clip(s) non envoyé(s) : leur AVI est conservé.";
                 }
                 new AlertDialog.Builder(this)
                         .setTitle("Conversion terminée")
-                        .setMessage(converted.size() + " clip(s) MP4 prêt(s). Supprimer les anciens AVI "
-                                + "correspondants pour libérer de la place sur le téléphone ?")
-                        .setPositiveButton("Supprimer les AVI", (d, w) -> {
+                        .setMessage(msg)
+                        .setPositiveButton("Supprimer les AVI convertis", (d, w) -> {
                             int deleted = 0;
-                            for (File avi : converted) if (avi.delete()) deleted++;
+                            for (Converted c : readyToDelete) if (c.avi.delete()) deleted++;
                             Toast.makeText(this, deleted + " AVI supprimé(s)", Toast.LENGTH_LONG).show();
                             load();
                         })

@@ -62,3 +62,8 @@ Le dépôt GitHub est public. Ne pas ajouter à ce dépôt l’APK actuel ni une
 - `MjpegAviReader` lit les AVI MJPEG existants ; l’écran Lecture permet de convertir **un clip ou tous les clips AVI** en MP4, puis de supprimer les AVI convertis **après confirmation** pour libérer de l’espace. Aucun fichier n’est supprimé automatiquement.
 - Le site affiche désormais l’âge de la dernière image (`X-Zakia-Age` / `X-Zakia-Stale`) pour distinguer une image figée d’un direct actif.
 - Diagnostic du 23 décembre : le téléphone passerelle (v5.9) joignait le relais toutes les 1,5–3 s — le lien téléphone ↔ serveur fonctionnait. Les traces SDK montraient **cuisine en ligne** (statut 10, première image MJPEG reçue à 12:39), **salon hors ligne** (statut 4 / `-6`), et **salle TV sans première image** lors de l’ouverture du Live à 12:39:57. Le problème des deux caméras sans image vient donc du lien caméra ↔ serveur P2P (Wi-Fi/Internet des caméras), pas du site ni du lien téléphone.
+
+### v6.1 — envoi Nextcloud des clips convertis
+
+- Les clips AVI convertis en MP4 sont automatiquement envoyés vers Nextcloud (même dossier `Camera/<caméra>/<date>/`, via l’URL publique fonctionnant en Wi-Fi et 4G/5G) lorsque les identifiants sont configurés sur le téléphone.
+- La suppression des anciens AVI n’est proposée **que pour les clips dont le MP4 a bien été envoyé** (ou converti si Nextcloud n’est pas configuré). En cas d’échec d’envoi, l’AVI d’origine est conservé et un bouton « Réessayer l’envoi » est proposé.
