@@ -217,6 +217,18 @@ public class CameraStore {
         prefs.edit().putBoolean("follow_mother_only", on).apply();
     }
 
+    // --- Alerte réveil de maman ---
+    /** Me notifier quand maman réapparaît après 30 min d'absence. */
+    public boolean wakeAlertEnabled() { return prefs.getBoolean("wake_alert_enabled", false); }
+    public void setWakeAlertEnabled(boolean on) {
+        prefs.edit().putBoolean("wake_alert_enabled", on).apply();
+    }
+    /** URL ntfy (ex : https://ntfy.sh/zakia-maman-xxxx) pour le push famille. */
+    public String ntfyUrl() { return prefs.getString("ntfy_url", ""); }
+    public void setNtfyUrl(String url) {
+        prefs.edit().putString("ntfy_url", url == null ? "" : url.trim()).apply();
+    }
+
     /** Son de la caméra : activé par défaut comme en v4.3/v4.4 (le lecteur
      *  audio natif OpenSL ES du SDK joue le flux). Désactivable dans Réglages. */
     public boolean soundEnabled() { return prefs.getBoolean("sound_enabled", true); }

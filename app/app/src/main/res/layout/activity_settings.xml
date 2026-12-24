@@ -205,6 +205,29 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
             android:text="Activer : suivre uniquement maman" />
+
+        <androidx.appcompat.widget.SwitchCompat
+            android:id="@+id/sw_wake_alert"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="🔔 Me notifier quand maman se réveille (après 30 min sans la voir)" />
+
+        <EditText
+            android:id="@+id/et_ntfy_url"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:hint="https://ntfy.sh/zakia-maman-xxxx (même sujet que l'app ntfy)"
+            android:inputType="textUri"
+            android:textSize="12sp" />
+
+        <Button
+            android:id="@+id/btn_test_wake"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:text="🔔 Tester la notification" />
     </LinearLayout>
 
     <LinearLayout

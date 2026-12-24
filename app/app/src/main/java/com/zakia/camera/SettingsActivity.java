@@ -172,6 +172,32 @@ public class SettingsActivity extends AppCompatActivity {
                     : "La caméra suivra toute personne détectée.");
         });
 
+        // --- Alerte réveil de maman (notification locale + push ntfy) ---
+        androidx.appcompat.widget.SwitchCompat swWakeAlert = findViewById(R.id.sw_wake_alert);
+        android.widget.EditText etNtfyUrl = findViewById(R.id.et_ntfy_url);
+        android.widget.Button btnTestWake = findViewById(R.id.btn_test_wake);
+        etNtfyUrl.setText(store.ntfyUrl());
+        swWakeAlert.setChecked(store.wakeAlertEnabled());
+        swWakeAlert.setEnabled(store.hasMotherReference());
+        swWakeAlert.setOnCheckedChangeListener((btn, on) -> {
+            if (on && !store.hasMotherReference()) {
+                swWakeAlert.setChecked(false);
+                toast("Enregistre d’abord le visage de ta mère.");
+                return;
+            }
+            store.setWakeAlertEnabled(on);
+            store.setNtfyUrl(etNtfyUrl.getText().toString().trim());
+            toast(on
+                    ? "Alertes réveil activées (30 min d’absence). Configure ntfy sur ton téléphone pour le push."
+                    : "Alertes réveil désactivées.");
+        });
+        btnTestWake.setOnClickListener(v -> {
+            store.setNtfyUrl(etNtfyUrl.getText().toString().trim());
+            WakeAlerter.notifyLocal(getApplicationContext(), "test");
+            WakeAlerter.pushNtfy(etNtfyUrl.getText().toString().trim(), "test");
+            toast("Notification de test envoyée (locale + push ntfy si l’URL est remplie).");
+        });
+
         swGateway.setOnCheckedChangeListener((btn, on) -> {
             store.setGatewayEnabled(on);
             sw.setEnabled(on);

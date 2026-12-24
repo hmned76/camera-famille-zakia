@@ -48,6 +48,10 @@ public final class PersonTracker implements AutoCloseable {
     /** Tolérance quand son visage n'est plus visible (elle tourne la tête…). */
     private static final long MOTHER_TTL_MS = 4500;
     private static final long ENROLL_WINDOW_MS = 90000;
+    /** Absence de ce seuil → son visage réapparaît = « maman s'est réveillée ». */
+    private static final long WAKE_GAP_MS = 30 * 60 * 1000L;
+    /** Vu(e) pour la dernière fois, partagé entre toutes les caméras (process). */
+    private static volatile long lastMotherSeenGlobal = 0;
 
     public interface Listener {
         void onPerson(float centerX, float centerY, float score, float area);
@@ -352,6 +356,27 @@ public final class PersonTracker implements AutoCloseable {
                 }
                 if (chosen != null) {
                     via = chosen.faceBox != null ? "visage" : "haut du corps";
+                }
+            }
+
+            // Alerte « maman s'est réveillée » : son visage vient d'être reconnu
+            // après une longue absence (30 min) — peu importe la caméra.
+            boolean motherMatchedHere = false;
+            for (Candidate c : candidates) {
+                if (c.embedding != null && c.cosine >= MOTHER_MATCH_THRESHOLD) {
+                    motherMatchedHere = true;
+                    break;
+                }
+            }
+            if (motherMatchedHere) {
+                long prevSeen = lastMotherSeenGlobal;
+                lastMotherSeenGlobal = nowMs;
+                if (prevSeen != 0 && nowMs - prevSeen >= WAKE_GAP_MS
+                        && store.wakeAlertEnabled()) {
+                    Log.i(TAG, "Maman réapparaît après "
+                            + (nowMs - prevSeen) / 60000 + " min → alerte réveil");
+                    WakeAlerter.notifyLocal(appContext, cameraLabel);
+                    WakeAlerter.pushNtfy(store.ntfyUrl(), cameraLabel);
                 }
             }
 
