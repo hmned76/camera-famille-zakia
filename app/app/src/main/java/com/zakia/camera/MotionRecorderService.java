@@ -582,21 +582,39 @@ public class MotionRecorderService extends Service {
         }
 
         float dx = x - 0.5f;
-        float dy = y - 0.5f;
-        // Zone morte centrale : une personne proche du centre n'exige aucun mouvement.
-        float err = Math.max(Math.abs(dx), Math.abs(dy));
-        if (err < 0.12f) {
+        // Bande verticale acceptée (choix utilisateur) : visée entre 0,55 et
+        // 0,85 de la hauteur de l'image. Dans cette bande, AUCUNE correction
+        // verticale : la caméra garde la personne dans le bas-milieu du cadre
+        // (vue naturelle en caméra murale) au lieu de chercher le centre exact
+        // et partir en butée sol/plafond.
+        float vertErr;
+        int vertDir;
+        if (y < 0.55f) {
+            vertErr = 0.55f - y;
+            vertDir = 0;   // visée trop haute → incliner la caméra vers le HAUT
+        } else if (y > 0.85f) {
+            vertErr = y - 0.85f;
+            vertDir = 1;   // visée trop basse → incliner la caméra vers le BAS
+        } else {
+            vertErr = 0f;
+            vertDir = -1;  // dans la bande → rien à faire verticalement
+        }
+
+        boolean horizMatters = Math.abs(dx) >= 0.12f;
+        boolean vertMatters = vertErr > 0.02f;
+        if (!horizMatters && !vertMatters) {
             w.futileCount = 0;
             return;
         }
         int direction;
-        if (Math.abs(dx) >= Math.abs(dy)) direction = dx > 0 ? 2 : 3;
-        // Axe vertical corrigé par l'épreuve réelle du 24/12 : « param 0 »
-        // INCLINE la caméra vers le HAUT (la personne couverte en bas d'image
-        // a coulé vers y=0,84 et la caméra a fini sur le plafond après trois
-        // impulsions « 0 »). Pour ramener vers le centre : personne sous le
-        // centre → incliner vers le BAS (param 1), au-dessus → HAUT (param 0).
-        else direction = dy > 0 ? 1 : 0;
+        float err;
+        if (vertMatters && (!horizMatters || vertErr >= Math.abs(dx))) {
+            direction = vertDir;
+            err = vertErr;
+        } else {
+            direction = dx > 0 ? 2 : 3;
+            err = Math.abs(dx);
+        }
 
         if (direction == w.lastPulsedDir && err >= w.lastPulsedErr * 0.92f) {
             w.futileCount++;
