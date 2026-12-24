@@ -72,6 +72,11 @@ Le dépôt GitHub est public. Ne pas ajouter à ce dépôt l’APK actuel ni une
 
 - Première tentative : commande PTZ CUSTOM 20553 avec une seule impulsion vers le centroïde du changement d’image. Ce n’était **pas** un suivi de personne. L’utilisateur a testé et confirmé que cela ne suivait pas la personne; cette implémentation est remplacée en v6.5.
 
+### v6.9.3 — vertical quasi verrouillé + horizontal plus réactif (demande utilisateur)
+
+- La bande verticale acceptée passe de 55–85 % à **35–85 %** : les petits inclinages vers le haut constatés quand l'enfant marchait disparaissent ; la caméra garde sa hauteur actuelle et ne corrige la verticale que si la visée sort nettement (maisée sol/plafond).
+- Suivi horizontal plus tonique : zone morte réduite (±10 %), impulsions au plus toutes les **1 s** (au lieu de 1,4 s) et force proportionnelle augmentée (facteur 1200) pour suivre une personne qui marche vite.
+
 ### v6.9.2 — le suivi reste actif pendant le Live
 
 - Fin de la suspension du suivi quand l'écran Live d'une caméra est ouvert : cause n°1 d'échecs des tests (« la caméra ne suit pas » alors que le Live était ouvert). Désormais les corrections PTZ de suivi fonctionnent aussi pendant le Live ; seule la gestion du flux reste suspendue (pas de re-demande de flux/reconnexion par le service, pour ne pas casser le direct).
