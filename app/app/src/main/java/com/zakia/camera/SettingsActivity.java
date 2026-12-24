@@ -17,6 +17,7 @@ public class SettingsActivity extends AppCompatActivity {
     private CameraStore store;
     private EditText etUrl, etUser, etPass;
     private TextView tvResolved;
+    private android.widget.EditText etNtfyUrl;
     /** Rafraîchit la section « maman » chaque seconde quand l’écran est ouvert. */
     private final android.os.Handler motherUiHandler = new android.os.Handler();
     private Runnable refreshMotherUi;
@@ -174,9 +175,18 @@ public class SettingsActivity extends AppCompatActivity {
 
         // --- Alerte réveil de maman (notification locale + push ntfy) ---
         androidx.appcompat.widget.SwitchCompat swWakeAlert = findViewById(R.id.sw_wake_alert);
-        android.widget.EditText etNtfyUrl = findViewById(R.id.et_ntfy_url);
+        etNtfyUrl = findViewById(R.id.et_ntfy_url);
         android.widget.Button btnTestWake = findViewById(R.id.btn_test_wake);
         etNtfyUrl.setText(store.ntfyUrl());
+        // Sauvegarde automatique à chaque frappe : le lien ne se perd plus
+        // en sortant de Réglages (demande utilisateur).
+        etNtfyUrl.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) { }
+            @Override public void afterTextChanged(android.text.Editable s) {
+                store.setNtfyUrl(s.toString().trim());
+            }
+        });
         swWakeAlert.setChecked(store.wakeAlertEnabled());
         swWakeAlert.setEnabled(store.hasMotherReference());
         swWakeAlert.setOnCheckedChangeListener((btn, on) -> {
@@ -339,6 +349,10 @@ public class SettingsActivity extends AppCompatActivity {
     @Override
     protected void onPause() {
         motherUiHandler.removeCallbacks(motherUiTick);
+        // Persiste le lien ntfy au cas où (double sécurité).
+        if (etNtfyUrl != null && store != null) {
+            store.setNtfyUrl(etNtfyUrl.getText().toString().trim());
+        }
         super.onPause();
     }
 
