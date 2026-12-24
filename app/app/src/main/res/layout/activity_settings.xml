@@ -137,6 +137,59 @@
             android:layout_marginStart="10dp" />
     </LinearLayout>
 
+    <!-- Suivre uniquement maman : reconnaissance du visage, 100 % local -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:layout_marginTop="10dp"
+        android:padding="10dp"
+        android:background="#1A2332">
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Suivre uniquement maman (visage)"
+            android:textSize="15sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="La caméra ne suivra que le visage enregistré ci-dessous et ignorera les autres personnes. Tout l’analyse reste sur le téléphone, rien n’est envoyé sur Internet."
+            android:textSize="12sp"
+            android:textColor="@color/zakia_text_light" />
+
+        <androidx.appcompat.widget.SwitchCompat
+            android:id="@+id/chk_mother_consent"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:text="Ma mère accepte que son visage serve de référence de suivi (local)" />
+
+        <Button
+            android:id="@+id/btn_enroll_mother"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:text="📷 Enregistrer son visage (90 s devant la caméra)" />
+
+        <TextView
+            android:id="@+id/tv_mother_status"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:textSize="12sp"
+            android:textColor="@color/zakia_text_light"
+            android:text="Aucune référence enregistrée." />
+
+        <androidx.appcompat.widget.SwitchCompat
+            android:id="@+id/sw_follow_mother_only"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:text="Activer : suivre uniquement maman" />
+    </LinearLayout>
+
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"

@@ -17,6 +17,16 @@ public class SettingsActivity extends AppCompatActivity {
     private CameraStore store;
     private EditText etUrl, etUser, etPass;
     private TextView tvResolved;
+    /** Rafraîchit la section « maman » chaque seconde quand l’écran est ouvert. */
+    private final android.os.Handler motherUiHandler = new android.os.Handler();
+    private Runnable refreshMotherUi;
+    private final Runnable motherUiTick = new Runnable() {
+        @Override public void run() {
+            if (isFinishing() || isDestroyed()) return;
+            if (refreshMotherUi != null) refreshMotherUi.run();
+            motherUiHandler.postDelayed(this, 1000);
+        }
+    };
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -80,6 +90,71 @@ public class SettingsActivity extends AppCompatActivity {
                     ? "Suivi IA activé : courtes corrections PTZ vers la personne détectée."
                     : "Suivi PTZ automatique désactivé.");
         });
+
+        // --- Suivre uniquement maman (reconnaissance du visage, 100 % local) ---
+        androidx.appcompat.widget.SwitchCompat chkMotherConsent =
+                findViewById(R.id.chk_mother_consent);
+        android.widget.Button btnEnrollMother = findViewById(R.id.btn_enroll_mother);
+        android.widget.TextView tvMotherStatus = findViewById(R.id.tv_mother_status);
+        androidx.appcompat.widget.SwitchCompat swFollowMotherOnly =
+                findViewById(R.id.sw_follow_mother_only);
+
+        refreshMotherUi = () -> {
+            boolean consent = store.motherConsent();
+            chkMotherConsent.setChecked(consent);
+            btnEnrollMother.setEnabled(consent && store.gatewayEnabled() && store.motionEnabled());
+            boolean hasRef = store.hasMotherReference();
+            int samples = store.motherSampleCount();
+            long requestedAt = store.motherEnrollRequestedAt();
+            boolean enrolling = requestedAt > 0
+                    && System.currentTimeMillis() - requestedAt < 90000;
+            String status;
+            if (enrolling) {
+                status = "⏳ Enregistrement en cours… place ta mère devant une caméra ("
+                        + Math.max(1, (90000 - (System.currentTimeMillis() - requestedAt)) / 1000)
+                        + " s restantes)";
+            } else if (hasRef) {
+                status = "✔ Référence enregistrée (" + samples + " échantillon(s)). "
+                        + "Tu peux refaire l’enregistrement pour l’affiner.";
+            } else {
+                status = "Aucune référence enregistrée.";
+            }
+            tvMotherStatus.setText(status);
+            swFollowMotherOnly.setChecked(store.followMotherOnly());
+            swFollowMotherOnly.setEnabled(hasRef && store.autoTrackEnabled());
+        };
+        refreshMotherUi.run();
+
+        chkMotherConsent.setOnCheckedChangeListener((btn, ok) -> {
+            store.setMotherConsent(ok);
+            btnEnrollMother.setEnabled(ok && store.gatewayEnabled() && store.motionEnabled());
+        });
+        btnEnrollMother.setOnClickListener(v -> {
+            if (!store.motherConsent()) {
+                toast("Coche d’abord l’accord de ta mère.");
+                return;
+            }
+            store.requestMotherEnrollment(System.currentTimeMillis());
+            refreshMotherUi.run();
+            toast("Enregistrement lancé (90 s) : place ta mère devant la caméra, face à elle, bien éclairée.");
+        });
+        swFollowMotherOnly.setOnCheckedChangeListener((btn, on) -> {
+            if (on && !store.hasMotherReference()) {
+                swFollowMotherOnly.setChecked(false);
+                toast("Enregistre d’abord le visage de ta mère.");
+                return;
+            }
+            if (on && !store.autoTrackEnabled()) {
+                swFollowMotherOnly.setChecked(false);
+                toast("Active d’abord « Suivre une personne ».");
+                return;
+            }
+            store.setFollowMotherOnly(on);
+            toast(on
+                    ? "La caméra ne suivra que maman."
+                    : "La caméra suivra toute personne détectée.");
+        });
+
         swGateway.setOnCheckedChangeListener((btn, on) -> {
             store.setGatewayEnabled(on);
             sw.setEnabled(on);
@@ -137,6 +212,18 @@ public class SettingsActivity extends AppCompatActivity {
                 toast("Surveillance de mouvement désactivée");
             }
         });
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        motherUiHandler.post(motherUiTick);
+    }
+
+    @Override
+    protected void onPause() {
+        motherUiHandler.removeCallbacks(motherUiTick);
+        super.onPause();
     }
 
     private void save() {

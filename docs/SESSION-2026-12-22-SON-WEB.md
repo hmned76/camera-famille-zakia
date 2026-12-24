@@ -72,6 +72,15 @@ Le dépôt GitHub est public. Ne pas ajouter à ce dépôt l’APK actuel ni une
 
 - Première tentative : commande PTZ CUSTOM 20553 avec une seule impulsion vers le centroïde du changement d’image. Ce n’était **pas** un suivi de personne. L’utilisateur a testé et confirmé que cela ne suivait pas la personne; cette implémentation est remplacée en v6.5.
 
+### v6.11 — « Suivre uniquement maman » : reconnaissance du visage de la mère (100 % local)
+
+- Objectif de la famille : suivre **uniquement la mère** (maladie d'Alzheimer) et ignorer toute autre personne. Accord de la mère recueilli dans l'app (case dédiée) ; aucune image n'est envoyée sur Internet, seules des distances numériques restent en local.
+- Chaîne embarquée : BlazeFace (visages) + **MobileFaceNet** (empreinte 192-D, entrée 112×112) via TensorFlow Lite ; comparaison par cosine contre la référence stockée dans les préférences.
+- Réglages → section « Suivre uniquement maman (visage) » : accord, bouton « Enregistrer son visage (90 s devant la caméra) », statut live, interrupteur d'activation (exige une référence + le suivi de personne).
+- Enregistrement : ~1,5 image/s, premier visage capturé devient la référence puis est affiné par les visages similaires (cos ≥ 0,50, jusqu'à 15 échantillons) ; bilan par notification toast à la fin des 90 s.
+- Suivi : si un visage correspond → suivi visé sur ce visage ; si son visage n'est plus visible → continuité courte (4,5 s) puis pause ; visages présents mais non reconnus → ignorés. Hors mode « maman uniquement », comportement générique inchangé.
+- v6.10 intermédiaire : détection de visage pour la visée (BlazeFace) + analyse IA remontée à ~1,5 image/s (GPU) pour mieux suivre un enfant qui bouge vite, seuil personne abaissé à 0,32.
+
 ### v6.9.3 — vertical quasi verrouillé + horizontal plus réactif (demande utilisateur)
 
 - La bande verticale acceptée passe de 55–85 % à **35–85 %** : les petits inclinages vers le haut constatés quand l'enfant marchait disparaissent ; la caméra garde sa hauteur actuelle et ne corrige la verticale que si la visée sort nettement (maisée sol/plafond).

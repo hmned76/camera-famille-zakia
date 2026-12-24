@@ -3,8 +3,11 @@ package com.zakia.camera;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.RectF;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.SystemClock;
 import android.util.Log;
+import android.widget.Toast;
 
 import com.google.mediapipe.framework.image.BitmapImageBuilder;
 import com.google.mediapipe.framework.image.MPImage;
@@ -12,45 +15,77 @@ import com.google.mediapipe.tasks.core.BaseOptions;
 import com.google.mediapipe.tasks.components.containers.Category;
 import com.google.mediapipe.tasks.components.containers.Detection;
 import com.google.mediapipe.tasks.vision.core.RunningMode;
+import com.google.mediapipe.tasks.vision.facedetector.FaceDetector;
+import com.google.mediapipe.tasks.vision.facedetector.FaceDetectorResult;
 import com.google.mediapipe.tasks.vision.objectdetector.ObjectDetector;
 import com.google.mediapipe.tasks.vision.objectdetector.ObjectDetectorResult;
 
 import android.content.Context;
 
 import java.io.File;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * Détection locale des personnes dans le flux caméra.
- * Le modèle EfficientDet-Lite0 est embarqué dans assets; aucune image ne quitte
- * le téléphone pour l'analyse. En mode LIVE_STREAM, les images obsolètes sont
- * ignorées au lieu de s'accumuler.
+ * Détection locale des personnes dans le flux caméra + reconnaissance du
+ * visage de maman (100 % sur le téléphone) :
+ * - EfficientDet-Lite0 détecte les « person » (GPU si disponible) ;
+ * - BlazeFace détecte les visages ; MobileFaceNet calcule l'empreinte du
+ *   visage et la compare à la référence enregistrée ;
+ * - quand « Suivre uniquement maman » est actif, seuls les visages qui
+ *   correspondent à la référence déclenchent le suivi.
+ * Aucune image ne quitte le téléphone : seules des distances numériques sont
+ * utilisées en interne.
  */
 public final class PersonTracker implements AutoCloseable {
     private static final String TAG = "PersonTracker";
-    private static final long MIN_FRAME_INTERVAL_MS = 1000;
-    private static final float MIN_PERSON_SCORE = 0.36f;
+    private static final long MIN_FRAME_INTERVAL_MS = 650;
+    private static final float MIN_PERSON_SCORE = 0.32f;
+    /** Similarité cosine minimale pour reconnaître maman (0 à 1). */
+    private static final float MOTHER_MATCH_THRESHOLD = 0.50f;
+    /** Tolérance quand son visage n'est plus visible (elle tourne la tête…). */
+    private static final long MOTHER_TTL_MS = 4500;
+    private static final long ENROLL_WINDOW_MS = 90000;
 
     public interface Listener {
         void onPerson(float centerX, float centerY, float score, float area);
     }
 
     private final ObjectDetector detector;
+    private final FaceDetector faceDetector;
+    private final FaceEmbedding faceEmbedding;
     private final Listener listener;
+    private final CameraStore store;
     private final AtomicBoolean inFlight = new AtomicBoolean(false);
     private final AtomicInteger resultCount = new AtomicInteger(0);
     private final Context appContext;
     private final String cameraLabel;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private volatile long lastSubmitted = 0;
     private volatile long lastAcceptedAt = 0;
     private volatile long lastDebugSaveAt = 0;
+    private volatile long lastMotherMatchAt = 0;
+    private volatile long lastGateLogAt = 0;
+    private volatile long enrollWindowHandled = 0;
+    /** L'image soumise en cours d'analyse (pour l'empreinte du visage). */
+    private volatile Bitmap currentFrame;
     private volatile boolean closed = false;
 
     public PersonTracker(Context context, String cameraLabel, Listener listener) throws Exception {
         this.listener = listener;
         this.cameraLabel = cameraLabel == null ? "cam" : cameraLabel;
         this.appContext = context.getApplicationContext();
+        this.store = new CameraStore(this.appContext);
+        FaceEmbedding emb;
+        try {
+            emb = new FaceEmbedding(this.appContext);
+        } catch (Throwable t) {
+            Log.w(TAG, "MobileFaceNet indisponible → reconnaissance de maman désactivée : " + t);
+            emb = null;
+        }
+        this.faceEmbedding = emb;
         // GPU d'abord (beaucoup moins de chaleur CPU), repli CPU automatique
         // si l'accélérateur refuse le modèle ou l'appareil.
         ObjectDetector chosen;
@@ -62,6 +97,15 @@ public final class PersonTracker implements AutoCloseable {
             chosen = createDetector(context, false);
         }
         this.detector = chosen;
+        FaceDetector faces;
+        try {
+            faces = createFaceDetector(context);
+        } catch (Throwable faceError) {
+            // Sans détecteur de visage, le suivi retombe sur le haut du corps.
+            Log.w(TAG, "Détecteur de visage indisponible → visée haut du corps : " + faceError);
+            faces = null;
+        }
+        this.faceDetector = faces;
     }
 
     private ObjectDetector createDetector(Context context, boolean gpu) {
@@ -73,8 +117,6 @@ public final class PersonTracker implements AutoCloseable {
                         .setBaseOptions(baseBuilder.build())
                         .setRunningMode(RunningMode.LIVE_STREAM)
                         .setDisplayNamesLocale("en")
-                        // Seuil bas pour le diagnostic : on voit les scores faibles
-                        // dans les journaux, mais le suivi exige toujours 0,36.
                         .setScoreThreshold(0.30f)
                         .setMaxResults(5)
                         .setResultListener(this::onResult)
@@ -86,7 +128,23 @@ public final class PersonTracker implements AutoCloseable {
         return ObjectDetector.createFromOptions(context.getApplicationContext(), options);
     }
 
-    /** Soumet au plus ~1 image/s et abandonne les images si l'IA est occupée. */
+    /** Petit détecteur de visage (BlazeFace, ~225 Ko) : la caméra vise le
+     *  visage quand il est visible, sinon le haut du corps. Mode IMAGE,
+     *  exécuté à la demande sur la même image que la personne détectée. */
+    private FaceDetector createFaceDetector(Context context) {
+        BaseOptions base = BaseOptions.builder()
+                .setModelAssetPath("face_detector.tflite")
+                .build();
+        FaceDetector.FaceDetectorOptions options =
+                FaceDetector.FaceDetectorOptions.builder()
+                        .setBaseOptions(base)
+                        .setRunningMode(RunningMode.IMAGE)
+                        .setMinDetectionConfidence(0.35f)
+                        .build();
+        return FaceDetector.createFromOptions(context.getApplicationContext(), options);
+    }
+
+    /** Soumet au plus ~1,5 image/s et abandonne les images si l'IA est occupée. */
     public void submit(byte[] jpeg, int len) {
         if (closed || jpeg == null || len <= 0) return;
         long now = SystemClock.uptimeMillis();
@@ -119,7 +177,8 @@ public final class PersonTracker implements AutoCloseable {
             saveDebugFrame(bitmap);
             image = new BitmapImageBuilder(bitmap).build();
             detector.detectAsync(image, now);
-            // Le callback ferme MPImage et Bitmap après la fin de l'inférence.
+            // Le callback libère MPImage et l'image après la fin de l'inférence.
+            currentFrame = bitmap;
             bitmap = null;
             image = null;
         } catch (Throwable t) {
@@ -156,53 +215,159 @@ public final class PersonTracker implements AutoCloseable {
         }
     }
 
+    /** Une détection « person » retenue pour le suivi, avec son visage. */
+    private static class Candidate {
+        RectF personBox;
+        float personScore;
+        RectF faceBox;      // null si aucun visage visible
+        float faceScore;
+        float[] embedding;  // null si MobileFaceNet indisponible
+        float cosine;       // similarité avec la référence (si ref et visage)
+        float area;
+    }
+
     private void onResult(ObjectDetectorResult result, MPImage input) {
         try {
-            Detection best = null;
-            float bestScore = 0f;
+            int imgW = Math.max(1, input.getWidth());
+            int imgH = Math.max(1, input.getHeight());
             StringBuilder labels = new StringBuilder();
+            List<Candidate> candidates = new ArrayList<>();
             for (Detection detection : result.detections()) {
+                Candidate c = new Candidate();
+                boolean isPerson = false;
                 for (Category category : detection.categories()) {
                     String label = category.categoryName();
-                    String displayName = category.displayName();
                     if (labels.length() < 180) {
                         if (labels.length() > 0) labels.append(", ");
                         labels.append(label == null || label.isEmpty() ? "?" : label)
                                 .append(':')
                                 .append(String.format(java.util.Locale.US, "%.2f", category.score()));
                     }
-                    boolean isPerson = "person".equalsIgnoreCase(label)
-                            || "person".equalsIgnoreCase(displayName);
-                    if (!isPerson) continue;
-                    float score = category.score();
-                    if (score >= MIN_PERSON_SCORE && score > bestScore) {
-                        best = detection;
-                        bestScore = score;
+                    if ("person".equalsIgnoreCase(label)
+                            || "person".equalsIgnoreCase(category.displayName())) {
+                        isPerson = true;
+                        c.personScore = Math.max(c.personScore, category.score());
+                    }
+                }
+                if (!isPerson) continue;
+                c.personBox = detection.boundingBox();
+                c.area = Math.max(0f, c.personBox.width() * c.personBox.height()
+                        / (imgW * (float) imgH));
+                // Filtres de vraisemblance : une boîte quasi pleine d'écran ou
+                // microscopique est presque toujours un faux positif.
+                if (c.area > 0.85f || c.area < 0.01f) continue;
+                candidates.add(c);
+            }
+
+            // Visages de l'image (une seule passe de BlazeFace).
+            List<Detection> faces = null;
+            if (faceDetector != null && !candidates.isEmpty()) {
+                try {
+                    FaceDetectorResult fr = faceDetector.detect(input);
+                    faces = fr.detections();
+                } catch (Throwable faceError) {
+                    Log.w(TAG, "Détection de visage ratée : " + faceError);
+                }
+            }
+            // Associe à chaque personne le meilleur visage qui la chevauche.
+            if (faces != null) {
+                for (Candidate c : candidates) {
+                    RectF zone = new RectF(c.personBox);
+                    zone.inset(-c.personBox.width() * 0.3f, -c.personBox.height() * 0.3f);
+                    for (Detection f : faces) {
+                        RectF fb = f.boundingBox();
+                        if (!RectF.intersects(zone, fb)) continue;
+                        float fs = 0f;
+                        for (Category fc : f.categories()) fs = Math.max(fs, fc.score());
+                        if (fs > c.faceScore) {
+                            c.faceScore = fs;
+                            c.faceBox = fb;
+                        }
                     }
                 }
             }
-            if (best != null && listener != null) {
-                RectF box = best.boundingBox();
-                float cx = Math.max(0f, Math.min(1f, box.centerX() / Math.max(1, input.getWidth())));
-                // Viser le HAUT du corps (torse/visage) : le centre de la boîte
-                // d'une personne debout proche tombe sur les jambes, et la
-                // caméra se braquerait vers le sol.
-                float aimY = box.top + 0.30f * box.height();
-                float cy = Math.max(0f, Math.min(1f, aimY / Math.max(1, input.getHeight())));
-                float area = Math.max(0f, box.width() * box.height()
-                        / (Math.max(1, input.getWidth()) * (float) Math.max(1, input.getHeight())));
-                // Filtres de vraisemblance : une boîte quasi pleine d'écran ou
-                // microscopique est presque toujours un faux positif.
-                if (area > 0.85f || area < 0.01f) {
-                    Log.d(TAG, "Boîte « person » improbable (surface="
-                            + String.format(java.util.Locale.US, "%.2f", area) + ") ignorée");
-                    return;
+
+            // Empreintes + comparaison avec la référence de maman.
+            boolean followOnly = store.followMotherOnly();
+            float[] ref = store.motherReference();
+            boolean enrollActive = isEnrollWindowActive();
+            if (faceEmbedding != null && faceEmbedding.isReady()) {
+                for (Candidate c : candidates) {
+                    if (c.faceBox == null) continue;
+                    RectF cropBox = new RectF(c.faceBox);
+                    cropBox.inset(-c.faceBox.width() * 0.10f, -c.faceBox.height() * 0.10f);
+                    c.embedding = faceEmbedding.embed(currentFrame, cropBox);
+                    if (c.embedding != null && ref != null) {
+                        c.cosine = FaceEmbedding.similarity(c.embedding, ref);
+                    }
+                }
+            }
+
+            // Fenêtre d'enregistrement : capturer/affiner la référence de maman.
+            if (enrollActive) handleEnrollment(candidates, ref);
+
+            // Recharge la référence : l'enregistrement peut l'avoir créée.
+            ref = store.motherReference();
+            followOnly = store.followMotherOnly();
+            long nowMs = System.currentTimeMillis();
+
+            Candidate chosen = null;
+            String via = null;
+            if (followOnly && ref != null && !candidates.isEmpty()) {
+                // 1) Un visage correspond à maman → on la suit.
+                Candidate mother = null;
+                for (Candidate c : candidates) {
+                    if (c.embedding != null && c.cosine >= MOTHER_MATCH_THRESHOLD) {
+                        if (mother == null || c.cosine > mother.cosine) mother = c;
+                    }
+                }
+                if (mother != null) {
+                    chosen = mother;
+                    lastMotherMatchAt = nowMs;
+                    via = String.format(java.util.Locale.US, "maman ✓ cos=%.2f", mother.cosine);
+                } else if (allFacesAbsent(candidates)) {
+                    // 2) Son visage n'est plus visible mais elle l'était il y a
+                    //    peu : continuité courte (elle tourne la tête…).
+                    if (nowMs - lastMotherMatchAt <= MOTHER_TTL_MS) {
+                        chosen = candidates.get(0);
+                        for (Candidate c : candidates) {
+                            if (c.personScore > chosen.personScore) chosen = c;
+                        }
+                        via = "continuité maman";
+                    } else {
+                        logThrottled("Visage de maman non visible → suivi en pause", 6000);
+                    }
+                } else {
+                    // 3) Des visages sont visibles mais aucun ne correspond.
+                    logThrottled(String.format(java.util.Locale.US,
+                            "Visage non reconnu (meilleur cos=%.2f) → ignoré", bestCosine(candidates)), 6000);
+                }
+            } else {
+                // Suivi génrique : la personne la mieux détectée.
+                for (Candidate c : candidates) {
+                    if (chosen == null || c.personScore > chosen.personScore) chosen = c;
+                }
+                if (chosen != null) {
+                    via = chosen.faceBox != null ? "visage" : "haut du corps";
+                }
+            }
+
+            if (chosen != null && listener != null) {
+                float cx, cy;
+                if (chosen.faceBox != null) {
+                    cx = Math.max(0f, Math.min(1f, chosen.faceBox.centerX() / imgW));
+                    cy = Math.max(0f, Math.min(1f, chosen.faceBox.centerY() / imgH));
+                } else {
+                    float aimY = chosen.personBox.top + 0.30f * chosen.personBox.height();
+                    cx = Math.max(0f, Math.min(1f, chosen.personBox.centerX() / imgW));
+                    cy = Math.max(0f, Math.min(1f, aimY / imgH));
                 }
                 Log.i(TAG, "Personne détectée score="
-                        + String.format(java.util.Locale.US, "%.2f", bestScore)
-                        + " centre=(" + String.format(java.util.Locale.US, "%.2f,%.2f", cx, cy) + ")");
-                listener.onPerson(cx, cy, bestScore, area);
-            } else if (resultCount.incrementAndGet() % 8 == 0) {
+                        + String.format(java.util.Locale.US, "%.2f", chosen.personScore)
+                        + " visée=(" + String.format(java.util.Locale.US, "%.2f,%.2f", cx, cy) + ")"
+                        + " [" + via + "]");
+                listener.onPerson(cx, cy, chosen.personScore, chosen.area);
+            } else if (candidates.isEmpty() && resultCount.incrementAndGet() % 8 == 0) {
                 Log.d(TAG, "Pas de personne confirmée; catégories="
                         + (labels.length() == 0 ? "(aucune boîte)" : labels));
             }
@@ -210,8 +375,87 @@ public final class PersonTracker implements AutoCloseable {
             Log.w(TAG, "Résultat de détection invalide", t);
         } finally {
             try { input.close(); } catch (Throwable ignored) { }
+            Bitmap frame = currentFrame;
+            currentFrame = null;
+            if (frame != null && !frame.isRecycled()) frame.recycle();
             inFlight.set(false);
         }
+    }
+
+    private static boolean allFacesAbsent(List<Candidate> candidates) {
+        for (Candidate c : candidates) if (c.faceBox != null) return false;
+        return true;
+    }
+
+    private static float bestCosine(List<Candidate> candidates) {
+        float best = -1f;
+        for (Candidate c : candidates) best = Math.max(best, c.cosine);
+        return best;
+    }
+
+    private void logThrottled(String msg, long intervalMs) {
+        long now = SystemClock.uptimeMillis();
+        if (now - lastGateLogAt < intervalMs && lastGateLogAt != 0) return;
+        lastGateLogAt = now;
+        Log.d(TAG, msg);
+    }
+
+    private boolean isEnrollWindowActive() {
+        long at = store.motherEnrollRequestedAt();
+        return at > 0 && System.currentTimeMillis() - at < ENROLL_WINDOW_MS
+                && store.motherConsent();
+    }
+
+    /** Capture/affine la référence de maman pendant la fenêtre de 90 s. */
+    private void handleEnrollment(List<Candidate> candidates, float[] ref) {
+        long requestedAt = store.motherEnrollRequestedAt();
+        long now = System.currentTimeMillis();
+        // Fin de fenêtre : bilan (succès si au moins 1 échantillon retenu).
+        if (now - requestedAt >= ENROLL_WINDOW_MS) {
+            if (enrollWindowHandled != requestedAt) {
+                enrollWindowHandled = requestedAt;
+                int samples = store.motherSampleCount();
+                store.clearMotherEnrollmentRequest();
+                toast(samples >= 1
+                        ? "Visage de maman enregistré ✓ (" + samples + " échantillon(s))"
+                        : "Aucun visage capturé — réessaie (90 s devant la caméra)");
+                Log.i(TAG, "Enregistrement maman terminé : " + samples + " échantillon(s)");
+            }
+            return;
+        }
+        for (Candidate c : candidates) {
+            if (c.faceBox == null || c.embedding == null) continue;
+            if (ref == null) {
+                store.setMotherReference(c.embedding, 1);
+                ref = c.embedding;
+                toast("1er échantillon du visage capturé ✓ continue à regarder la caméra");
+                Log.i(TAG, "Enregistrement maman : 1re empreinte enregistrée");
+            } else {
+                float cos = FaceEmbedding.similarity(c.embedding, ref);
+                if (cos >= MOTHER_MATCH_THRESHOLD
+                        && store.motherSampleCount() < 15) {
+                    java.util.List<float[]> pair = new ArrayList<>();
+                    pair.add(ref);
+                    pair.add(c.embedding);
+                    float[] avg = FaceEmbedding.average(pair);
+                    if (avg != null) {
+                        store.setMotherReference(avg, store.motherSampleCount() + 1);
+                        ref = avg;
+                        Log.i(TAG, "Enregistrement maman : empreinte affinée (cos="
+                                + String.format(java.util.Locale.US, "%.2f", cos)
+                                + ", total=" + store.motherSampleCount() + ")");
+                    }
+                }
+            }
+        }
+    }
+
+    private void toast(String msg) {
+        mainHandler.post(() -> {
+            try {
+                Toast.makeText(appContext, msg, Toast.LENGTH_LONG).show();
+            } catch (Throwable ignored) { }
+        });
     }
 
     @Override
@@ -219,5 +463,9 @@ public final class PersonTracker implements AutoCloseable {
         if (closed) return;
         closed = true;
         try { detector.close(); } catch (Throwable ignored) { }
+        if (faceDetector != null) {
+            try { faceDetector.close(); } catch (Throwable ignored) { }
+        }
+        if (faceEmbedding != null) faceEmbedding.close();
     }
 }

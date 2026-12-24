@@ -118,6 +118,63 @@ public class CameraStore {
         prefs.edit().putBoolean("auto_track_enabled", on).apply();
     }
 
+    // --- Reconnaissance du visage de maman (100 % local) ---
+    /** Accord de la mère : précondition à tout enregistrement de visage. */
+    public boolean motherConsent() { return prefs.getBoolean("mother_consent", false); }
+    public void setMotherConsent(boolean ok) {
+        prefs.edit().putBoolean("mother_consent", ok).apply();
+    }
+
+    /** Instant (millis) de la dernière demande d'enregistrement, 0 = aucune. */
+    public long motherEnrollRequestedAt() { return prefs.getLong("mother_enroll_at", 0L); }
+    public void requestMotherEnrollment(long nowMs) {
+        prefs.edit().putLong("mother_enroll_at", nowMs).apply();
+    }
+    public void clearMotherEnrollmentRequest() {
+        prefs.edit().putLong("mother_enroll_at", 0L).apply();
+    }
+
+    /** Empreinte de référence (JSON de 192 floats L2-normalisés) ou null. */
+    public float[] motherReference() {
+        String json = prefs.getString("mother_reference", null);
+        if (json == null || json.isEmpty()) return null;
+        try {
+            org.json.JSONArray arr = new org.json.JSONArray(json);
+            float[] out = new float[arr.length()];
+            for (int i = 0; i < arr.length(); i++) out[i] = (float) arr.getDouble(i);
+            return out.length == 192 ? out : null;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+    public void setMotherReference(float[] emb, int samples) {
+        if (emb == null) {
+            prefs.edit().remove("mother_reference").remove("mother_samples").apply();
+            return;
+        }
+        try {
+            org.json.JSONArray arr = new org.json.JSONArray();
+            for (float v : emb) arr.put(v);
+            prefs.edit().putString("mother_reference", arr.toString())
+                    .putInt("mother_samples", samples).apply();
+        } catch (Throwable t) {
+            // put(double) refuse NaN/Infini : jamais attendu avec un modèle sain.
+        }
+    }
+    public int motherSampleCount() { return prefs.getInt("mother_samples", 0); }
+    public boolean hasMotherReference() { return motherReference() != null; }
+    public void forgetMother() {
+        prefs.edit().remove("mother_reference").remove("mother_samples")
+                .putBoolean("follow_mother_only", false)
+                .putLong("mother_enroll_at", 0L).apply();
+    }
+
+    /** Ne suivre QUE maman (les autres visages sont ignorés). */
+    public boolean followMotherOnly() { return prefs.getBoolean("follow_mother_only", false); }
+    public void setFollowMotherOnly(boolean on) {
+        prefs.edit().putBoolean("follow_mother_only", on).apply();
+    }
+
     /** Son de la caméra : activé par défaut comme en v4.3/v4.4 (le lecteur
      *  audio natif OpenSL ES du SDK joue le flux). Désactivable dans Réglages. */
     public boolean soundEnabled() { return prefs.getBoolean("sound_enabled", true); }
