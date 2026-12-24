@@ -568,7 +568,7 @@ public class MotionRecorderService extends Service {
             }
             return;
         }
-        if (now - w.lastPersonPtzAt < 1400) return;
+        if (now - w.lastPersonPtzAt < 1000) return;
         // Garde anti-impulsions inutiles : si 3 impulsions consécutives du même
         // sens ne rapprochent pas la visée du centre (caméra en butée ou
         // commande sans effet), on suspend ce suivi 15 s au lieu de marteler
@@ -582,25 +582,23 @@ public class MotionRecorderService extends Service {
         }
 
         float dx = x - 0.5f;
-        // Bande verticale acceptée (choix utilisateur) : visée entre 0,55 et
-        // 0,85 de la hauteur de l'image. Dans cette bande, AUCUNE correction
-        // verticale : la caméra garde la personne dans le bas-milieu du cadre
-        // (vue naturelle en caméra murale) au lieu de chercher le centre exact
-        // et partir en butée sol/plafond.
+        // Bande verticale élargie (demande utilisateur du 24/12 soir) : la
+        // caméra reste à sa hauteur actuelle ; on ne corrige la verticale que
+        // si la visée sort nettement de 35 %–85 % de l'image (maisée sol/plafond).
         float vertErr;
         int vertDir;
-        if (y < 0.55f) {
-            vertErr = 0.55f - y;
-            vertDir = 0;   // visée trop haute → incliner la caméra vers le HAUT
+        if (y < 0.35f) {
+            vertErr = 0.35f - y;
+            vertDir = 0;   // visée vraiment trop haute → incliner vers le HAUT
         } else if (y > 0.85f) {
             vertErr = y - 0.85f;
-            vertDir = 1;   // visée trop basse → incliner la caméra vers le BAS
+            vertDir = 1;   // visée vraiment trop basse → incliner vers le BAS
         } else {
             vertErr = 0f;
-            vertDir = -1;  // dans la bande → rien à faire verticalement
+            vertDir = -1;  // dans la bande → la verticale ne bouge pas
         }
 
-        boolean horizMatters = Math.abs(dx) >= 0.12f;
+        boolean horizMatters = Math.abs(dx) >= 0.10f;
         boolean vertMatters = vertErr > 0.02f;
         if (!horizMatters && !vertMatters) {
             w.futileCount = 0;
@@ -631,9 +629,9 @@ public class MotionRecorderService extends Service {
         w.lastPulsedErr = err;
 
         w.lastPersonPtzAt = now;
-        // Impulsion proportionnelle à l'erreur : évite l'oscillation (yo-yo)
-        // quand une impulsion fixe de 300 ms fait dépasser le centre.
-        int ms = Math.round(Math.max(180, Math.min(340, err * 900)));
+        // Impulsion proportionnelle à l'erreur, plus tonique qu'au départ
+        // (demande utilisateur : suivre davantage une personne qui marche).
+        int ms = Math.round(Math.max(180, Math.min(340, err * 1200)));
         CameraOps.ptzPulse(w.uid, w.streamSit, direction, ms);
         Log.i(TAG, "Suivi personne « " + w.name + " » visée=("
                 + String.format(Locale.US, "%.2f,%.2f", x, y)
