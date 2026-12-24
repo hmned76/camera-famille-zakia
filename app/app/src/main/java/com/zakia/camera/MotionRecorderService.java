@@ -59,6 +59,10 @@ public class MotionRecorderService extends Service {
         volatile long lastPersonLogAt = 0;
         volatile float lastPersonX = 0.5f, lastPersonY = 0.5f;
         volatile int personConfirmations = 0;
+        volatile int lastPulsedDir = -1;
+        volatile float lastPulsedErr = 1f;
+        volatile int futileCount = 0;
+        volatile long futilePauseUntil = 0;
         volatile long lastPersonFrameAt = 0;
         volatile PersonTracker personTracker;
         volatile long lastReconnectAt = 0; // anti surchauffe : pas de reconnexion complète en boucle
@@ -565,11 +569,26 @@ public class MotionRecorderService extends Service {
             return;
         }
         if (now - w.lastPersonPtzAt < 1400) return;
+        // Garde anti-impulsions inutiles : si 3 impulsions consécutives du même
+        // sens ne rapprochent pas la visée du centre (caméra en butée ou
+        // commande sans effet), on suspend ce suivi 15 s au lieu de marteler
+        // la caméra et la chauffer pour rien.
+        if (now < w.futilePauseUntil) {
+            if (now - w.lastPersonLogAt > 8000) {
+                w.lastPersonLogAt = now;
+                Log.d(TAG, "Suivi « " + w.name + " » en pause (impulsions sans effet, caméra en butée ?)");
+            }
+            return;
+        }
 
         float dx = x - 0.5f;
         float dy = y - 0.5f;
         // Zone morte centrale : une personne proche du centre n'exige aucun mouvement.
-        if (Math.max(Math.abs(dx), Math.abs(dy)) < 0.12f) return;
+        float err = Math.max(Math.abs(dx), Math.abs(dy));
+        if (err < 0.12f) {
+            w.futileCount = 0;
+            return;
+        }
         int direction;
         if (Math.abs(dx) >= Math.abs(dy)) direction = dx > 0 ? 2 : 3;
         // Axe vertical corrigé par l'épreuve réelle du 24/12 : « param 0 »
@@ -579,10 +598,23 @@ public class MotionRecorderService extends Service {
         // centre → incliner vers le BAS (param 1), au-dessus → HAUT (param 0).
         else direction = dy > 0 ? 1 : 0;
 
+        if (direction == w.lastPulsedDir && err >= w.lastPulsedErr * 0.92f) {
+            w.futileCount++;
+            if (w.futileCount >= 3) {
+                w.futilePauseUntil = now + 15000;
+                w.futileCount = 0;
+                Log.w(TAG, "Suivi « " + w.name + " » : impulsions sans effet (caméra en butée ?) → pause 15 s");
+                return;
+            }
+        } else {
+            w.futileCount = 0;
+        }
+        w.lastPulsedDir = direction;
+        w.lastPulsedErr = err;
+
         w.lastPersonPtzAt = now;
         // Impulsion proportionnelle à l'erreur : évite l'oscillation (yo-yo)
         // quand une impulsion fixe de 300 ms fait dépasser le centre.
-        float err = Math.max(Math.abs(dx), Math.abs(dy));
         int ms = Math.round(Math.max(180, Math.min(340, err * 900)));
         CameraOps.ptzPulse(w.uid, w.streamSit, direction, ms);
         Log.i(TAG, "Suivi personne « " + w.name + " » visée=("
