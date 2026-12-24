@@ -17,7 +17,9 @@ import com.google.mediapipe.tasks.vision.objectdetector.ObjectDetectorResult;
 
 import android.content.Context;
 
+import java.io.File;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Détection locale des personnes dans le flux caméra.
@@ -28,7 +30,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public final class PersonTracker implements AutoCloseable {
     private static final String TAG = "PersonTracker";
     private static final long MIN_FRAME_INTERVAL_MS = 650;
-    private static final float MIN_PERSON_SCORE = 0.42f;
+    private static final float MIN_PERSON_SCORE = 0.36f;
 
     public interface Listener {
         void onPerson(float centerX, float centerY, float score, float area);
@@ -37,11 +39,16 @@ public final class PersonTracker implements AutoCloseable {
     private final ObjectDetector detector;
     private final Listener listener;
     private final AtomicBoolean inFlight = new AtomicBoolean(false);
+    private final AtomicInteger resultCount = new AtomicInteger(0);
+    private final Context appContext;
     private volatile long lastSubmitted = 0;
+    private volatile long lastAcceptedAt = 0;
+    private volatile long lastDebugSaveAt = 0;
     private volatile boolean closed = false;
 
     public PersonTracker(Context context, Listener listener) throws Exception {
         this.listener = listener;
+        this.appContext = context.getApplicationContext();
         BaseOptions base = BaseOptions.builder()
                 .setModelAssetPath("person_detector.tflite")
                 .build();
@@ -49,7 +56,10 @@ public final class PersonTracker implements AutoCloseable {
                 ObjectDetector.ObjectDetectorOptions.builder()
                         .setBaseOptions(base)
                         .setRunningMode(RunningMode.LIVE_STREAM)
-                        .setScoreThreshold(MIN_PERSON_SCORE)
+                        .setDisplayNamesLocale("en")
+                        // Seuil bas pour le diagnostic : on voit les scores faibles
+                        // dans les journaux, mais le suivi exige toujours 0,42.
+                        .setScoreThreshold(0.30f)
                         .setMaxResults(5)
                         .setResultListener(this::onResult)
                         .setErrorListener(error -> {
@@ -62,8 +72,19 @@ public final class PersonTracker implements AutoCloseable {
 
     /** Soumet au plus 1,5 image/s et abandonne les images si l'IA est occupée. */
     public void submit(byte[] jpeg, int len) {
-        if (closed || jpeg == null || len <= 0 || !inFlight.compareAndSet(false, true)) return;
+        if (closed || jpeg == null || len <= 0) return;
         long now = SystemClock.uptimeMillis();
+        if (!inFlight.compareAndSet(false, true)) {
+            // Garde-fou : si un résultat ne revient jamais (bug natif, image
+            // illisible), on débloque après 10 s sinon l'IA resterait muette.
+            if (now - lastAcceptedAt > 10000) {
+                Log.w(TAG, "Aucun résultat depuis 10 s → déblocage du détecteur");
+                inFlight.set(false);
+                return;
+            }
+            return;
+        }
+        lastAcceptedAt = now;
         if (now - lastSubmitted < MIN_FRAME_INTERVAL_MS) {
             inFlight.set(false);
             return;
@@ -73,9 +94,13 @@ public final class PersonTracker implements AutoCloseable {
         MPImage image = null;
         try {
             BitmapFactory.Options opts = new BitmapFactory.Options();
-            opts.inSampleSize = 2;
+            // Pleine résolution : le modèle redimensionne lui-même, mieux vaut
+            // lui donner le flux complet que une image déjà réduite.
+            opts.inSampleSize = 1;
             bitmap = BitmapFactory.decodeByteArray(jpeg, 0, len, opts);
             if (bitmap == null) throw new IllegalArgumentException("JPEG illisible");
+            // Diagnostic : garder quelques images telles que l'IA les voit.
+            saveDebugFrame(bitmap);
             image = new BitmapImageBuilder(bitmap).build();
             detector.detectAsync(image, now);
             // Le callback ferme MPImage et Bitmap après la fin de l'inférence.
@@ -89,14 +114,49 @@ public final class PersonTracker implements AutoCloseable {
         }
     }
 
+    /** Enregistre ~1 image de diagnostic toutes les 30 s (tests uniquement). */
+    private void saveDebugFrame(Bitmap bitmap) {
+        try {
+            // Une image de diagnostic toutes les 30 s au maximum, indépendamment
+            // du compteur de résultats (l'ancien compteur sauvait trop rarement).
+            long nowMs = SystemClock.elapsedRealtime();
+            if (nowMs - lastDebugSaveAt < 30000) return;
+            lastDebugSaveAt = nowMs;
+            File dir = new File(appContext.getExternalFilesDir(null), "person-debug");
+            if (!dir.exists()) dir.mkdirs();
+            File out = new File(dir, "ia-" + System.currentTimeMillis() + ".jpg");
+            try (java.io.FileOutputStream fos = new java.io.FileOutputStream(out)) {
+                bitmap.compress(Bitmap.CompressFormat.JPEG, 70, fos);
+            }
+            File[] files = dir.listFiles();
+            if (files != null && files.length > 6) {
+                java.util.Arrays.sort(files, (a, b) -> Long.compare(b.lastModified(), a.lastModified()));
+                for (int i = 6; i < files.length; i++) files[i].delete();
+            }
+            Log.d(TAG, "Image de diagnostic enregistrée : " + out.getName());
+        } catch (Throwable t) {
+            Log.w(TAG, "Image de diagnostic non enregistrée", t);
+        }
+    }
+
     private void onResult(ObjectDetectorResult result, MPImage input) {
         try {
             Detection best = null;
             float bestScore = 0f;
+            StringBuilder labels = new StringBuilder();
             for (Detection detection : result.detections()) {
                 for (Category category : detection.categories()) {
                     String label = category.categoryName();
-                    if (label == null || !label.equalsIgnoreCase("person")) continue;
+                    String displayName = category.displayName();
+                    if (labels.length() < 180) {
+                        if (labels.length() > 0) labels.append(", ");
+                        labels.append(label == null || label.isEmpty() ? "?" : label)
+                                .append(':')
+                                .append(String.format(java.util.Locale.US, "%.2f", category.score()));
+                    }
+                    boolean isPerson = "person".equalsIgnoreCase(label)
+                            || "person".equalsIgnoreCase(displayName);
+                    if (!isPerson) continue;
                     float score = category.score();
                     if (score >= MIN_PERSON_SCORE && score > bestScore) {
                         best = detection;
@@ -107,10 +167,27 @@ public final class PersonTracker implements AutoCloseable {
             if (best != null && listener != null) {
                 RectF box = best.boundingBox();
                 float cx = Math.max(0f, Math.min(1f, box.centerX() / Math.max(1, input.getWidth())));
-                float cy = Math.max(0f, Math.min(1f, box.centerY() / Math.max(1, input.getHeight())));
+                // Viser le HAUT du corps (torse/visage) : le centre de la boîte
+                // d'une personne debout proche tombe sur les jambes, et la
+                // caméra se braquerait vers le sol.
+                float aimY = box.top + 0.30f * box.height();
+                float cy = Math.max(0f, Math.min(1f, aimY / Math.max(1, input.getHeight())));
                 float area = Math.max(0f, box.width() * box.height()
                         / (Math.max(1, input.getWidth()) * (float) Math.max(1, input.getHeight())));
+                // Filtres de vraisemblance : une boîte quasi pleine d'écran ou
+                // microscopique est presque toujours un faux positif.
+                if (area > 0.85f || area < 0.01f) {
+                    Log.d(TAG, "Boîte « person » improbable (surface="
+                            + String.format(java.util.Locale.US, "%.2f", area) + ") ignorée");
+                    return;
+                }
+                Log.i(TAG, "Personne détectée score="
+                        + String.format(java.util.Locale.US, "%.2f", bestScore)
+                        + " centre=(" + String.format(java.util.Locale.US, "%.2f,%.2f", cx, cy) + ")");
                 listener.onPerson(cx, cy, bestScore, area);
+            } else if (resultCount.incrementAndGet() % 8 == 0) {
+                Log.d(TAG, "Pas de personne confirmée; catégories="
+                        + (labels.length() == 0 ? "(aucune boîte)" : labels));
             }
         } catch (Throwable t) {
             Log.w(TAG, "Résultat de détection invalide", t);

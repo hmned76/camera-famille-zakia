@@ -7,6 +7,9 @@ plugins {
 def localProps = new Properties()
 def localFile = rootProject.file('local.properties')
 if (localFile.exists()) localFile.withInputStream { localProps.load(it) }
+// Optional, temporary single-camera scope for safe field diagnostics:
+// ./gradlew -PptzTestUid=PTZD157159LZYDD assembleDebug
+def ptzTestUid = project.findProperty('ptzTestUid') ?: ''
 
 android {
     namespace 'com.zakia.camera'
@@ -20,8 +23,8 @@ android {
         applicationId "com.zakia.camera"
         minSdk 24
         targetSdk 34
-        versionCode 47
-        versionName "6.5"
+        versionCode 48
+        versionName "6.6"
         // The gateway handset (Moto G84) is arm64; omit unused x86 and
         // 32-bit MediaPipe runtimes to keep the downloadable APK smaller.
         ndk {
@@ -29,6 +32,7 @@ android {
         }
         buildConfigField "String", "NC_DEFAULT_USER", "\"${localProps.getProperty('nc.default.user', 'serveur-mned')}\""
         buildConfigField "String", "NC_DEFAULT_PASS", "\"${localProps.getProperty('nc.default.pass', '')}\""
+        buildConfigField "String", "PTZ_TEST_UID", "\"${ptzTestUid}\""
     }
 
     buildTypes {

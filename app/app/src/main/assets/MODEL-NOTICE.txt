@@ -1,9 +1,9 @@
-Camera Famille Zakia v6.5 bundles the unmodified MediaPipe EfficientDet-Lite0 int8 object detector model.
+Camera Famille Zakia v6.5 bundles the unmodified MediaPipe EfficientDet-Lite0 float16 object detector model.
 
-Model: EfficientDet-Lite0 int8, trained on COCO; category labels include "person".
-Source: https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite0/int8/1/efficientdet_lite0.tflite
+Model: EfficientDet-Lite0 float16, trained on COCO; category labels include "person".
+Source: https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite0/float16/1/efficientdet_lite0.tflite
 Model card: https://huggingface.co/litert-community/MediaPipe-ObjectDetector-EfficientDet-Lite0
-SHA-256: 0720bf247bd76e6594ea28fa9c6f7c5242be774818997dbbeffc4da460c723bb
+SHA-256: 4b59100025bea1235a84c1038879a6cccc9f6c49f5e41144e91e74d99e780993
 License: Apache License 2.0. See MODEL-LICENSE.txt.
 
 The model runs on-device. Frames are not sent to Google or any remote inference service.

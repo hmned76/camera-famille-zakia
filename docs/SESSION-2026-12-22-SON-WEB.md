@@ -72,9 +72,16 @@ Le dépôt GitHub est public. Ne pas ajouter à ce dépôt l’APK actuel ni une
 
 - Première tentative : commande PTZ CUSTOM 20553 avec une seule impulsion vers le centroïde du changement d’image. Ce n’était **pas** un suivi de personne. L’utilisateur a testé et confirmé que cela ne suivait pas la personne; cette implémentation est remplacée en v6.5.
 
-### v6.5 — détection IA de personne et suivi expérimental
+### v6.6 — suivi de personne validé en test réel (Moto G84 + salle TV)
 
-- Modèle MediaPipe EfficientDet-Lite0 int8 embarqué dans l’APK (~4,6 Mo), catégorie COCO `person`; analyse locale sur téléphone, aucune image envoyée à un service IA.
-- En mode auto activé, chaque caméra suivie par le service soumet au plus ~1,5 image/s. Le meilleur rectangle « person » à confiance ≥0,42 est suivi; deux détections proches sont exigées avant PTZ.
-- Si la personne sort de la zone centrale, l’APK envoie une courte impulsion PTZ (180 ms), puis STOP; nouvelle correction au plus toutes les 1,4 s. Pas de PTZ quand cette caméra est ouverte en Live. Option désactivée par défaut.
-- Limites : détection possiblement ratée dans l’obscurité, si la personne est très petite/masquée, ou si le flux est indisponible; le suivi/axes PTZ doivent être testés sur le téléphone et les caméras réels. En l’absence de téléphone connecté pendant le build, le mouvement caméra réel n’est pas validé.
+- Le modèle passe en **EfficientDet-Lite0 float16** (l'int8 ne détectait pas les personnes sur ces flux ; le float16 détecte à 0,4–0,95 sur les mêmes scènes). Modèle embarqué (~7 Mo), analyse locale.
+- **Bug majeur corrigé** : la confirmation du suivi se réinitialisait dès qu'une personne en marche changeait de position (>30 % de l'image) → aucun PTZ jamais envoyé. Désormais : 2 détections dans les 3 dernières secondes, quel que soit le déplacement.
+- **Axe vertical corrigé par épreuve réelle** : « param 0 » incline la caméra vers le HAUT (personne en bas d'image ayant coulé vers y=0,84 et caméra finie sur le plafond). Suivi : personne sous le centre → param 1 (bas), au-dessus → param 0 (haut).
+- La visée pointe le **haut du corps** (torse/visage) au lieu du centre de la boîte (qui tombe sur les jambes d'une personne debout proche).
+- Impulsions **proportionnelles à l'erreur** (180–340 ms bornées) + STOP : supprime l'oscillation (yo-yo) constatée avec des impulsions fixes.
+- Seuil de détection abaissé à 0,36 avec filtres anti-faux positifs (boîte quasi pleine écran ou microscopique ignorée).
+- Réparation de flux accélérée : reconnexion P2P complète dès ~24 s de flux muet (au lieu de 36–60 s) — réduit aussi les périodes d'image figée sur le site (lenteur perçue en 4G/5G).
+- L'écran Live affiche « Suivi IA suspendu tant que ce Live est ouvert » quand l'option est active (cause de confusion récurrente lors des tests).
+- Diagnostic : le détecteur se débloque seul si aucun résultat ne revient en 10 s ; images de contrôle sauvées toutes les 30 s dans person-debug (téléphone).
+- **Validé en test réel** (20 h 51–20 h 55) : suivi horizontal gauche/droite correct pendant une traversée rapide, corrections verticales correctes (y=0,66 → 0,44 après impulsion), aucune impulsion quand la personne est déjà centrée. Portée limitée à la salle TV pendant le test ; la v6.6 publiée s'applique aux 3 caméras quand l'option est activée.
+- Recentrage de la salle TV = position d'usine vers le plafond : orienter la caméra vers la pièce à la main (flèches), ne pas utiliser « recentrer » sur cette caméra.

@@ -56,8 +56,10 @@ public class MotionRecorderService extends Service {
         volatile long lastLivePush = 0;
         volatile long lastPersonPtzAt = 0;
         volatile long lastPersonSeenAt = 0;
+        volatile long lastPersonLogAt = 0;
         volatile float lastPersonX = 0.5f, lastPersonY = 0.5f;
         volatile int personConfirmations = 0;
+        volatile long lastPersonFrameAt = 0;
         volatile PersonTracker personTracker;
         volatile long lastReconnectAt = 0; // anti surchauffe : pas de reconnexion complète en boucle
         volatile long lastRecheckAt = 0;   // idem pour le watchdog interne
@@ -225,14 +227,14 @@ public class MotionRecorderService extends Service {
                     int now = w.frames;
                     if (now == w.lastCheck) {
                         w.muteCycles++;
-                        if (w.muteCycles < 3) {
+                        if (w.muteCycles < 2) {
                             Log.w(TAG, "Flux muet pour « " + w.name + " » → redemande le flux");
                             startStream(w);
                         } else {
                             w.muteCycles = 0;
                             long nowMs = System.currentTimeMillis();
-                            if (nowMs - w.lastRecheckAt < 60000) {
-                                // pas plus d'une reconnexion complète par minute
+                            if (nowMs - w.lastRecheckAt < 30000) {
+                                // pas plus d'une reconnexion complète toutes les 30 s
                                 // (sinon le téléphone chauffe à refaire des sessions P2P en boucle)
                                 Log.w(TAG, "Toujours muet pour « " + w.name + " » → relance vidéo (reconnexion limitée)");
                                 startStream(w);
@@ -410,10 +412,11 @@ public class MotionRecorderService extends Service {
             } catch (Throwable ignored) { }
         }
 
-        // détection à ~3 fps max
-        w.frames++;
-        if (w.frames % 3 != 0) return;
-        if (store != null && store.autoTrackEnabled()) {
+        // Soumettre au détecteur IA avant la décimation partagée des compteurs
+        // H264/YUV : sinon le suivi dépend du hasard du modulo des callbacks.
+        if (store != null && store.autoTrackEnabled()
+                && now - w.lastPersonFrameAt >= 650) {
+            w.lastPersonFrameAt = now;
             try {
                 android.graphics.YuvImage img = new android.graphics.YuvImage(
                         yuv, android.graphics.ImageFormat.NV21, w2, h2, null);
@@ -425,6 +428,10 @@ public class MotionRecorderService extends Service {
                 Log.w(TAG, "Préparation image IA impossible « " + w.name + " »", t);
             }
         }
+
+        // détection de mouvement à ~3 fps max
+        w.frames++;
+        if (w.frames % 3 != 0) return;
 
         // convertir YUV → gris (juste le plan Y, redimensionné pour le détecteur)
         int[] gray = new int[MotionDetector.W_FIX * MotionDetector.H_FIX];
@@ -494,6 +501,7 @@ public class MotionRecorderService extends Service {
     /** Détecte une personne (IA embarquée) dans les images et pilote son centre. */
     private void updatePersonTracker(Watch w, byte[] jpg, int len) {
         if (!running || store == null || !store.autoTrackEnabled()
+                || !isPtzTestCamera(w)
                 || (suspendedUid != null && suspendedUid.equalsIgnoreCase(w.uid))) {
             if (w.personTracker != null) {
                 w.personTracker.close();
@@ -518,18 +526,27 @@ public class MotionRecorderService extends Service {
         w.personTracker.submit(jpg, len);
     }
 
+    /** Limite les builds de diagnostic à une caméra, sans modifier les builds normaux. */
+    private boolean isPtzTestCamera(Watch w) {
+        String testUid = BuildConfig.PTZ_TEST_UID;
+        return testUid == null || testUid.isEmpty() || testUid.equalsIgnoreCase(w.uid);
+    }
+
     /**
-     * Suit la boîte de la personne détectée. La commande est une impulsion
-     * courte avec STOP, espacée pour laisser le mouvement apparaître dans la
-     * vidéo et éviter l'emballement/oscillation.
+     * Suit la boîte de la personne détectée. Deux détections dans les 3 dernières
+     * secondes confirment la présence : une personne qui marche reste confirmée
+     * même si sa position saute d'une image à l'autre (l'ancienne logique qui
+     * réinitialisait la confirmation sur un saut de position empêchait tout
+     * suivi d'une personne en marche). Puis impulsion PTZ courte + STOP, au
+     * plus toutes les 1,4 s, avec zone morte pour éviter l'oscillation.
      */
     private void steerToPerson(Watch w, float x, float y, float score, float area) {
         if (!running || store == null || !store.autoTrackEnabled()
+                || !isPtzTestCamera(w)
                 || w.streamSit < 0 || !CameraStore.isP2pUid(w.uid)
                 || (suspendedUid != null && suspendedUid.equalsIgnoreCase(w.uid))) return;
         long now = System.currentTimeMillis();
-        if (now - w.lastPersonSeenAt > 2500
-                || Math.hypot(x - w.lastPersonX, y - w.lastPersonY) > 0.30) {
+        if (now - w.lastPersonSeenAt > 3000) {
             w.personConfirmations = 1;
         } else {
             w.personConfirmations++;
@@ -537,25 +554,40 @@ public class MotionRecorderService extends Service {
         w.lastPersonSeenAt = now;
         w.lastPersonX = x;
         w.lastPersonY = y;
-        // Deux observations proches évitent un mouvement sur une détection isolée.
-        if (w.personConfirmations < 2) return;
+        if (w.personConfirmations < 2) {
+            if (now - w.lastPersonLogAt > 5000) {
+                w.lastPersonLogAt = now;
+                Log.d(TAG, "Suivi « " + w.name + " » : 1re détection (confiance="
+                        + String.format(Locale.US, "%.2f", score) + "), confirmation en cours");
+            }
+            return;
+        }
         if (now - w.lastPersonPtzAt < 1400) return;
 
         float dx = x - 0.5f;
         float dy = y - 0.5f;
-        // Zone morte centrale pour éviter les petites corrections incessantes.
-        if (Math.max(Math.abs(dx), Math.abs(dy)) < 0.16f) return;
+        // Zone morte centrale : une personne proche du centre n'exige aucun mouvement.
+        if (Math.max(Math.abs(dx), Math.abs(dy)) < 0.12f) return;
         int direction;
         if (Math.abs(dx) >= Math.abs(dy)) direction = dx > 0 ? 2 : 3;
-        else direction = dy > 0 ? 0 : 1;
+        // Axe vertical corrigé par l'épreuve réelle du 24/12 : « param 0 »
+        // INCLINE la caméra vers le HAUT (la personne couverte en bas d'image
+        // a coulé vers y=0,84 et la caméra a fini sur le plafond après trois
+        // impulsions « 0 »). Pour ramener vers le centre : personne sous le
+        // centre → incliner vers le BAS (param 1), au-dessus → HAUT (param 0).
+        else direction = dy > 0 ? 1 : 0;
 
         w.lastPersonPtzAt = now;
-        CameraOps.ptzPulse(w.uid, w.streamSit, direction, 180);
-        Log.i(TAG, "Suivi personne « " + w.name + " » centre=("
+        // Impulsion proportionnelle à l'erreur : évite l'oscillation (yo-yo)
+        // quand une impulsion fixe de 300 ms fait dépasser le centre.
+        float err = Math.max(Math.abs(dx), Math.abs(dy));
+        int ms = Math.round(Math.max(180, Math.min(340, err * 900)));
+        CameraOps.ptzPulse(w.uid, w.streamSit, direction, ms);
+        Log.i(TAG, "Suivi personne « " + w.name + " » visée=("
                 + String.format(Locale.US, "%.2f,%.2f", x, y)
                 + ") confiance=" + String.format(Locale.US, "%.2f", score)
                 + " surface=" + String.format(Locale.US, "%.2f", area)
-                + " direction=" + direction + " impulsion=180ms + STOP");
+                + " direction=" + direction + " impulsion=" + ms + "ms + STOP");
     }
 
     /** Écrit le clip AVI et l'envoie vers Nextcloud. */
