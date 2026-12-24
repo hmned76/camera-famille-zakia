@@ -161,20 +161,22 @@
             android:layout_height="wrap_content"
             android:text="Suivre uniquement maman (visage)"
             android:textSize="15sp"
-            android:textStyle="bold" />
+            android:textStyle="bold"
+            android:textColor="#E6EBF5" />
 
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:text="La caméra ne suivra que le visage enregistré ci-dessous et ignorera les autres personnes. Tout l’analyse reste sur le téléphone, rien n’est envoyé sur Internet."
             android:textSize="12sp"
-            android:textColor="@color/zakia_text_light" />
+            android:textColor="#B7C1D8" />
 
         <androidx.appcompat.widget.SwitchCompat
             android:id="@+id/chk_mother_consent"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
+            android:textColor="#E6EBF5"
             android:text="Ma mère accepte que son visage serve de référence de suivi (local)" />
 
         <Button
@@ -196,7 +198,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:textSize="12sp"
-            android:textColor="@color/zakia_text_light"
+            android:textColor="#C9D2E8"
             android:text="Aucune référence enregistrée." />
 
         <androidx.appcompat.widget.SwitchCompat
@@ -204,6 +206,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
+            android:textColor="#E6EBF5"
             android:text="Activer : suivre uniquement maman" />
 
         <androidx.appcompat.widget.SwitchCompat
@@ -211,6 +214,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
+            android:textColor="#E6EBF5"
             android:text="🔔 Me notifier quand maman se réveille (après 30 min sans la voir)" />
 
         <EditText
@@ -218,6 +222,9 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
+            android:textColor="#E6EBF5"
+            android:textColorHint="#9BA7C0"
+            android:backgroundTint="#7FC7FF"
             android:hint="https://ntfy.sh/zakia-maman-xxxx (même sujet que l'app ntfy)"
             android:inputType="textUri"
             android:textSize="12sp" />
