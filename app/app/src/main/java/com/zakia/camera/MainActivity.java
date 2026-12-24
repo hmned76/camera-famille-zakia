@@ -50,6 +50,13 @@ public class MainActivity extends AppCompatActivity {
                 startActivity(new android.content.Intent(this, AddScanActivity.class)));
         findViewById(R.id.btn_settings).setOnClickListener(v ->
                 startActivity(new android.content.Intent(this, SettingsActivity.class)));
+
+        // Version toujours visible en bas de l'accueil (demande utilisateur).
+        android.widget.TextView tvMainVersion = findViewById(R.id.tv_main_version);
+        if (tvMainVersion != null) {
+            tvMainVersion.setText("📲 Version " + ZakiaApp.appVersion()
+                    + " — suivre uniquement maman (Réglages)");
+        }
     }
 
     private final android.os.Handler retryHandler = new android.os.Handler(android.os.Looper.getMainLooper());

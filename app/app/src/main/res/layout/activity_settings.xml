@@ -288,6 +288,8 @@
         android:layout_height="wrap_content"
         android:layout_marginTop="16dp"
         android:gravity="center"
-        android:textSize="12sp"
-        android:textColor="@color/zakia_text_light" />
+        android:paddingBottom="24dp"
+        android:textSize="13sp"
+        android:textStyle="bold"
+        android:textColor="#7FC7FF" />
 </LinearLayout>
