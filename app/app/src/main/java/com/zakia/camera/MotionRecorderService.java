@@ -54,7 +54,11 @@ public class MotionRecorderService extends Service {
         volatile int muteCycles = 0; // cycles du watchdog sans nouvelle trame
         volatile boolean initialized = false;
         volatile long lastLivePush = 0;
-        volatile long lastAutoTrackAt = 0;
+        volatile long lastPersonPtzAt = 0;
+        volatile long lastPersonSeenAt = 0;
+        volatile float lastPersonX = 0.5f, lastPersonY = 0.5f;
+        volatile int personConfirmations = 0;
+        volatile PersonTracker personTracker;
         volatile long lastReconnectAt = 0; // anti surchauffe : pas de reconnexion complète en boucle
         volatile long lastRecheckAt = 0;   // idem pour le watchdog interne
         volatile SiteCommands.Handler siteHandler;
@@ -118,6 +122,12 @@ public class MotionRecorderService extends Service {
         ACTIVE_RECORDINGS.clear();
         ACTIVE_UPLOADS.clear();
         LAST_FRAME_AT.clear();
+        for (Watch w : watches.values()) {
+            if (w.personTracker != null) {
+                w.personTracker.close();
+                w.personTracker = null;
+            }
+        }
         if (listener != null) ZakiaApp.removeVideoListener(listener);
         super.onDestroy();
     }
@@ -279,6 +289,7 @@ public class MotionRecorderService extends Service {
         LAST_FRAME_AT.put(stateKey(w.name), System.currentTimeMillis());
         // relais live pour le site : envoyer les images en continu (~3/s)
         RelayPusher.push(w.name, jpg, len);
+        updatePersonTracker(w, jpg, len);
         // (ré)enregistre le gestionnaire de commandes du site : le Live peut
         // l'avoir remplacé puis libéré en se fermant.
         if (w.siteHandler != null) SiteCommands.register(w.name, w.siteHandler);
@@ -318,7 +329,6 @@ public class MotionRecorderService extends Service {
 
         if (motion && !w.recording
                 && now - w.lastClipEnd > COOLDOWN_MS) {
-            maybeAutoTrack(w, now);
             w.recording = true;
             w.recordStart = now;
             ACTIVE_RECORDINGS.add(stateKey(w.name));
@@ -403,6 +413,18 @@ public class MotionRecorderService extends Service {
         // détection à ~3 fps max
         w.frames++;
         if (w.frames % 3 != 0) return;
+        if (store != null && store.autoTrackEnabled()) {
+            try {
+                android.graphics.YuvImage img = new android.graphics.YuvImage(
+                        yuv, android.graphics.ImageFormat.NV21, w2, h2, null);
+                java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+                img.compressToJpeg(new android.graphics.Rect(0, 0, w2, h2), 65, bos);
+                byte[] jpeg = bos.toByteArray();
+                updatePersonTracker(w, jpeg, jpeg.length);
+            } catch (Throwable t) {
+                Log.w(TAG, "Préparation image IA impossible « " + w.name + " »", t);
+            }
+        }
 
         // convertir YUV → gris (juste le plan Y, redimensionné pour le détecteur)
         int[] gray = new int[MotionDetector.W_FIX * MotionDetector.H_FIX];
@@ -419,7 +441,6 @@ public class MotionRecorderService extends Service {
         }
 
         if (motion && !w.recording && now - w.lastClipEnd > COOLDOWN_MS) {
-            maybeAutoTrack(w, now);
             w.recording = true;
             w.recordStart = now;
             ACTIVE_RECORDINGS.add(stateKey(w.name));
@@ -470,37 +491,71 @@ public class MotionRecorderService extends Service {
         }
     }
 
-    /**
-     * Suivi logiciel expérimental : dirige brièvement le PTZ vers la zone où
-     * les pixels ont le plus changé. Ce n'est pas une reconnaissance de
-     * personne; l'option est désactivée par défaut. Une impulsion max par clip,
-     * bornée à 250 ms, puis STOP explicite.
-     */
-    private void maybeAutoTrack(Watch w, long now) {
-        if (store == null || !store.autoTrackEnabled()) return;
-        if (w.streamSit < 0 || !CameraStore.isP2pUid(w.uid)) return;
-        if (now - w.lastAutoTrackAt < COOLDOWN_MS) return;
-        if (suspendedUid != null && suspendedUid.equalsIgnoreCase(w.uid)) return;
-
-        float x = w.detector.getMotionX();
-        float y = w.detector.getMotionY();
-        float dx = x - 0.5f;
-        float dy = y - 0.5f;
-        int direction;
-        if (Math.max(Math.abs(dx), Math.abs(dy)) < 0.18f) {
-            Log.d(TAG, "Suivi auto « " + w.name + " » ignoré : mouvement près du centre");
+    /** Détecte une personne (IA embarquée) dans les images et pilote son centre. */
+    private void updatePersonTracker(Watch w, byte[] jpg, int len) {
+        if (!running || store == null || !store.autoTrackEnabled()
+                || (suspendedUid != null && suspendedUid.equalsIgnoreCase(w.uid))) {
+            if (w.personTracker != null) {
+                w.personTracker.close();
+                w.personTracker = null;
+            }
             return;
         }
-        // Déplacer l'image vers la zone active : droite=2, gauche=3,
-        // haut=1, bas=0 (mêmes directions vérifiées dans LiveActivity).
+        if (w.personTracker == null) {
+            synchronized (w) {
+                if (w.personTracker == null) {
+                    try {
+                        w.personTracker = new PersonTracker(getApplicationContext(),
+                                (x, y, score, area) -> steerToPerson(w, x, y, score, area));
+                        Log.i(TAG, "Détecteur IA de personnes prêt pour « " + w.name + " »");
+                    } catch (Throwable t) {
+                        Log.e(TAG, "Initialisation du détecteur IA impossible « " + w.name + " »", t);
+                        return;
+                    }
+                }
+            }
+        }
+        w.personTracker.submit(jpg, len);
+    }
+
+    /**
+     * Suit la boîte de la personne détectée. La commande est une impulsion
+     * courte avec STOP, espacée pour laisser le mouvement apparaître dans la
+     * vidéo et éviter l'emballement/oscillation.
+     */
+    private void steerToPerson(Watch w, float x, float y, float score, float area) {
+        if (!running || store == null || !store.autoTrackEnabled()
+                || w.streamSit < 0 || !CameraStore.isP2pUid(w.uid)
+                || (suspendedUid != null && suspendedUid.equalsIgnoreCase(w.uid))) return;
+        long now = System.currentTimeMillis();
+        if (now - w.lastPersonSeenAt > 2500
+                || Math.hypot(x - w.lastPersonX, y - w.lastPersonY) > 0.30) {
+            w.personConfirmations = 1;
+        } else {
+            w.personConfirmations++;
+        }
+        w.lastPersonSeenAt = now;
+        w.lastPersonX = x;
+        w.lastPersonY = y;
+        // Deux observations proches évitent un mouvement sur une détection isolée.
+        if (w.personConfirmations < 2) return;
+        if (now - w.lastPersonPtzAt < 1400) return;
+
+        float dx = x - 0.5f;
+        float dy = y - 0.5f;
+        // Zone morte centrale pour éviter les petites corrections incessantes.
+        if (Math.max(Math.abs(dx), Math.abs(dy)) < 0.16f) return;
+        int direction;
         if (Math.abs(dx) >= Math.abs(dy)) direction = dx > 0 ? 2 : 3;
         else direction = dy > 0 ? 0 : 1;
 
-        w.lastAutoTrackAt = now;
-        CameraOps.ptzPulse(w.uid, w.streamSit, direction, 250);
-        Log.i(TAG, "Suivi auto « " + w.name + " » zone=("
+        w.lastPersonPtzAt = now;
+        CameraOps.ptzPulse(w.uid, w.streamSit, direction, 180);
+        Log.i(TAG, "Suivi personne « " + w.name + " » centre=("
                 + String.format(Locale.US, "%.2f,%.2f", x, y)
-                + ") direction=" + direction + " impulsion=250ms");
+                + ") confiance=" + String.format(Locale.US, "%.2f", score)
+                + " surface=" + String.format(Locale.US, "%.2f", area)
+                + " direction=" + direction + " impulsion=180ms + STOP");
     }
 
     /** Écrit le clip AVI et l'envoie vers Nextcloud. */

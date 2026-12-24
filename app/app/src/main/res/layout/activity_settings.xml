@@ -118,14 +118,14 @@
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="Suivi PTZ automatique (expérimental)"
+                android:text="Suivre une personne (IA, expérimental)"
                 android:textSize="15sp"
                 android:textStyle="bold" />
 
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="À chaque détection, déplace brièvement la caméra vers la zone de l’image où ça bouge. Ne reconnaît pas les personnes. Désactivé par défaut ; tester d’abord sur une caméra."
+                android:text="Détecte une personne dans l’image et ajuste le PTZ par petites impulsions pour la garder au centre. Analyse locale sur le téléphone. Désactivé par défaut ; tester d’abord sur une caméra."
                 android:textSize="12sp"
                 android:textColor="@color/zakia_text_light" />
         </LinearLayout>

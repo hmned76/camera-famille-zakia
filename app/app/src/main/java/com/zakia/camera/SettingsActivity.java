@@ -77,7 +77,7 @@ public class SettingsActivity extends AppCompatActivity {
             }
             store.setAutoTrackEnabled(on);
             toast(on
-                    ? "Suivi expérimental activé : impulsion courte, une fois par détection."
+                    ? "Suivi IA activé : courtes corrections PTZ vers la personne détectée."
                     : "Suivi PTZ automatique désactivé.");
         });
         swGateway.setOnCheckedChangeListener((btn, on) -> {

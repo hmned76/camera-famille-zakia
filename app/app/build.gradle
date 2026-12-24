@@ -20,8 +20,13 @@ android {
         applicationId "com.zakia.camera"
         minSdk 24
         targetSdk 34
-        versionCode 46
-        versionName "6.4"
+        versionCode 47
+        versionName "6.5"
+        // The gateway handset (Moto G84) is arm64; omit unused x86 and
+        // 32-bit MediaPipe runtimes to keep the downloadable APK smaller.
+        ndk {
+            abiFilters 'arm64-v8a'
+        }
         buildConfigField "String", "NC_DEFAULT_USER", "\"${localProps.getProperty('nc.default.user', 'serveur-mned')}\""
         buildConfigField "String", "NC_DEFAULT_PASS", "\"${localProps.getProperty('nc.default.pass', '')}\""
     }
@@ -43,4 +48,5 @@ dependencies {
     implementation 'androidx.recyclerview:recyclerview:1.3.2'
     implementation 'com.google.android.material:material:1.11.0'
     implementation 'com.squareup.okhttp3:okhttp:4.12.0'
+    implementation 'com.google.mediapipe:tasks-vision:0.10.14'
 }

@@ -70,7 +70,11 @@ Le dépôt GitHub est public. Ne pas ajouter à ce dépôt l’APK actuel ni une
 
 ### v6.4 — suivi PTZ logiciel expérimental
 
-- L’app réutilise la commande PTZ CUSTOM 20553 déjà employée par les flèches manuelles.
-- `MotionDetector` estime le centre de la zone de changement de pixels (pas de reconnaissance faciale/personne).
-- Si l’option **Suivi PTZ automatique** est activée dans Réglages, un mouvement hors du centre déclenche au maximum une impulsion de 250 ms vers le côté concerné, suivie d’un STOP explicite. Une impulsion au plus par période de clip; aucun déplacement si la caméra est regardée en Live.
-- Option désactivée par défaut, réservée aux caméras dont les commandes PTZ ont été vérifiées. Tester d’abord sur une caméra en surveillant l’orientation; désactivation immédiate possible dans Réglages.
+- Première tentative : commande PTZ CUSTOM 20553 avec une seule impulsion vers le centroïde du changement d’image. Ce n’était **pas** un suivi de personne. L’utilisateur a testé et confirmé que cela ne suivait pas la personne; cette implémentation est remplacée en v6.5.
+
+### v6.5 — détection IA de personne et suivi expérimental
+
+- Modèle MediaPipe EfficientDet-Lite0 int8 embarqué dans l’APK (~4,6 Mo), catégorie COCO `person`; analyse locale sur téléphone, aucune image envoyée à un service IA.
+- En mode auto activé, chaque caméra suivie par le service soumet au plus ~1,5 image/s. Le meilleur rectangle « person » à confiance ≥0,42 est suivi; deux détections proches sont exigées avant PTZ.
+- Si la personne sort de la zone centrale, l’APK envoie une courte impulsion PTZ (180 ms), puis STOP; nouvelle correction au plus toutes les 1,4 s. Pas de PTZ quand cette caméra est ouverte en Live. Option désactivée par défaut.
+- Limites : détection possiblement ratée dans l’obscurité, si la personne est très petite/masquée, ou si le flux est indisponible; le suivi/axes PTZ doivent être testés sur le téléphone et les caméras réels. En l’absence de téléphone connecté pendant le build, le mouvement caméra réel n’est pas validé.
