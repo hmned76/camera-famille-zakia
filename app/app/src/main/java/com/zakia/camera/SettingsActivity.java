@@ -65,9 +65,25 @@ public class SettingsActivity extends AppCompatActivity {
         swGateway.setChecked(store.gatewayEnabled());
         androidx.appcompat.widget.SwitchCompat sw =
                 findViewById(R.id.sw_motion);
+        androidx.appcompat.widget.SwitchCompat swAutoTrack =
+                findViewById(R.id.sw_auto_track);
+        swAutoTrack.setChecked(store.autoTrackEnabled());
+        swAutoTrack.setEnabled(store.gatewayEnabled() && store.motionEnabled());
+        swAutoTrack.setOnCheckedChangeListener((btn, on) -> {
+            if (on && (!store.gatewayEnabled() || !store.motionEnabled())) {
+                swAutoTrack.setChecked(false);
+                toast("Active d'abord la passerelle et la surveillance de mouvement.");
+                return;
+            }
+            store.setAutoTrackEnabled(on);
+            toast(on
+                    ? "Suivi expérimental activé : impulsion courte, une fois par détection."
+                    : "Suivi PTZ automatique désactivé.");
+        });
         swGateway.setOnCheckedChangeListener((btn, on) -> {
             store.setGatewayEnabled(on);
             sw.setEnabled(on);
+            swAutoTrack.setEnabled(on && store.motionEnabled());
             if (on) {
                 RelayPusher.start();
                 if (store.motionEnabled()) {
@@ -102,6 +118,11 @@ public class SettingsActivity extends AppCompatActivity {
                 return;
             }
             store.setMotionEnabled(on);
+            swAutoTrack.setEnabled(on && store.gatewayEnabled());
+            if (!on && store.autoTrackEnabled()) {
+                store.setAutoTrackEnabled(false);
+                swAutoTrack.setChecked(false);
+            }
             if (on) {
                 if (android.os.Build.VERSION.SDK_INT >= 33
                         && ActivityCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)

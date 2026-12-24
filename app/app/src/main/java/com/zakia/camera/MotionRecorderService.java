@@ -54,6 +54,7 @@ public class MotionRecorderService extends Service {
         volatile int muteCycles = 0; // cycles du watchdog sans nouvelle trame
         volatile boolean initialized = false;
         volatile long lastLivePush = 0;
+        volatile long lastAutoTrackAt = 0;
         volatile long lastReconnectAt = 0; // anti surchauffe : pas de reconnexion complète en boucle
         volatile long lastRecheckAt = 0;   // idem pour le watchdog interne
         volatile SiteCommands.Handler siteHandler;
@@ -317,6 +318,7 @@ public class MotionRecorderService extends Service {
 
         if (motion && !w.recording
                 && now - w.lastClipEnd > COOLDOWN_MS) {
+            maybeAutoTrack(w, now);
             w.recording = true;
             w.recordStart = now;
             ACTIVE_RECORDINGS.add(stateKey(w.name));
@@ -417,6 +419,7 @@ public class MotionRecorderService extends Service {
         }
 
         if (motion && !w.recording && now - w.lastClipEnd > COOLDOWN_MS) {
+            maybeAutoTrack(w, now);
             w.recording = true;
             w.recordStart = now;
             ACTIVE_RECORDINGS.add(stateKey(w.name));
@@ -465,6 +468,39 @@ public class MotionRecorderService extends Service {
         } catch (Throwable t) {
             return null;
         }
+    }
+
+    /**
+     * Suivi logiciel expérimental : dirige brièvement le PTZ vers la zone où
+     * les pixels ont le plus changé. Ce n'est pas une reconnaissance de
+     * personne; l'option est désactivée par défaut. Une impulsion max par clip,
+     * bornée à 250 ms, puis STOP explicite.
+     */
+    private void maybeAutoTrack(Watch w, long now) {
+        if (store == null || !store.autoTrackEnabled()) return;
+        if (w.streamSit < 0 || !CameraStore.isP2pUid(w.uid)) return;
+        if (now - w.lastAutoTrackAt < COOLDOWN_MS) return;
+        if (suspendedUid != null && suspendedUid.equalsIgnoreCase(w.uid)) return;
+
+        float x = w.detector.getMotionX();
+        float y = w.detector.getMotionY();
+        float dx = x - 0.5f;
+        float dy = y - 0.5f;
+        int direction;
+        if (Math.max(Math.abs(dx), Math.abs(dy)) < 0.18f) {
+            Log.d(TAG, "Suivi auto « " + w.name + " » ignoré : mouvement près du centre");
+            return;
+        }
+        // Déplacer l'image vers la zone active : droite=2, gauche=3,
+        // haut=1, bas=0 (mêmes directions vérifiées dans LiveActivity).
+        if (Math.abs(dx) >= Math.abs(dy)) direction = dx > 0 ? 2 : 3;
+        else direction = dy > 0 ? 0 : 1;
+
+        w.lastAutoTrackAt = now;
+        CameraOps.ptzPulse(w.uid, w.streamSit, direction, 250);
+        Log.i(TAG, "Suivi auto « " + w.name + " » zone=("
+                + String.format(Locale.US, "%.2f,%.2f", x, y)
+                + ") direction=" + direction + " impulsion=250ms");
     }
 
     /** Écrit le clip AVI et l'envoie vers Nextcloud. */

@@ -112,6 +112,12 @@ public class CameraStore {
         prefs.edit().putBoolean("motion_enabled", on).apply();
     }
 
+    /** Suivi PTZ logiciel facultatif : désactivé jusqu'à activation explicite. */
+    public boolean autoTrackEnabled() { return prefs.getBoolean("auto_track_enabled", false); }
+    public void setAutoTrackEnabled(boolean on) {
+        prefs.edit().putBoolean("auto_track_enabled", on).apply();
+    }
+
     /** Son de la caméra : activé par défaut comme en v4.3/v4.4 (le lecteur
      *  audio natif OpenSL ES du SDK joue le flux). Désactivable dans Réglages. */
     public boolean soundEnabled() { return prefs.getBoolean("sound_enabled", true); }

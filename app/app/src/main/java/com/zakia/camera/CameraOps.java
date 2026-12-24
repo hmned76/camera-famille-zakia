@@ -68,21 +68,52 @@ public final class CameraOps {
     public static void ptz(String uid, int sit, int type, int param, int value) {
         PTZ_QUEUE.execute(() -> {
             try {
-                byte[] pkt = new byte[24];
-                pkt[0] = 0x01; pkt[1] = 0x0A;
-                pkt[2] = (byte) (20553 >> 8);
-                pkt[3] = (byte) 20553;
-                pkt[4] = 0x00; pkt[5] = 0x10;
-                pkt[6] = (byte) 0xFF; pkt[7] = (byte) 0xFF;
-                putIntBE(pkt, 12, type);
-                putIntBE(pkt, 16, param);
-                putIntBE(pkt, 20, value);
-                IlnkApiMgr.CustCmdSend(uid, sit, pkt);
+                sendPtzNow(uid, sit, type, param, value);
                 Log.d(TAG, "PTZ type=" + type + " param=" + param + " value=" + value);
             } catch (Throwable t) {
                 Log.e(TAG, "PTZ impossible", t);
             }
         });
+    }
+
+    /**
+     * Impulsion courte et bornée pour le suivi du mouvement.
+     * Un seul déplacement puis STOP, dans la même file sérialisée que les
+     * commandes manuelles. Aucune répétition tant qu'une direction est tenue.
+     */
+    public static void ptzPulse(String uid, int sit, int direction, int durationMs) {
+        if (uid == null || sit < 0 || direction < 0 || direction > 3) return;
+        final int boundedMs = Math.max(150, Math.min(350, durationMs));
+        PTZ_QUEUE.execute(() -> {
+            try {
+                sendPtzNow(uid, sit, 0, direction, 0);
+                Thread.sleep(boundedMs);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            } catch (Throwable t) {
+                Log.e(TAG, "PTZ impulsion impossible", t);
+            } finally {
+                try {
+                    sendPtzNow(uid, sit, 0, 12, 0); // STOP
+                    Log.i(TAG, "PTZ auto direction=" + direction + " durée=" + boundedMs + " ms + STOP");
+                } catch (Throwable t) {
+                    Log.e(TAG, "PTZ STOP impossible après impulsion", t);
+                }
+            }
+        });
+    }
+
+    private static void sendPtzNow(String uid, int sit, int type, int param, int value) {
+        byte[] pkt = new byte[24];
+        pkt[0] = 0x01; pkt[1] = 0x0A;
+        pkt[2] = (byte) (20553 >> 8);
+        pkt[3] = (byte) 20553;
+        pkt[4] = 0x00; pkt[5] = 0x10;
+        pkt[6] = (byte) 0xFF; pkt[7] = (byte) 0xFF;
+        putIntBE(pkt, 12, type);
+        putIntBE(pkt, 16, param);
+        putIntBE(pkt, 20, value);
+        IlnkApiMgr.CustCmdSend(uid, sit, pkt);
     }
 
     private static void putIntBE(byte[] a, int off, int v) {

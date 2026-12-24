@@ -67,3 +67,10 @@ Le dépôt GitHub est public. Ne pas ajouter à ce dépôt l’APK actuel ni une
 
 - Les clips AVI convertis en MP4 sont automatiquement envoyés vers Nextcloud (même dossier `Camera/<caméra>/<date>/`, via l’URL publique fonctionnant en Wi-Fi et 4G/5G) lorsque les identifiants sont configurés sur le téléphone.
 - La suppression des anciens AVI n’est proposée **que pour les clips dont le MP4 a bien été envoyé** (ou converti si Nextcloud n’est pas configuré). En cas d’échec d’envoi, l’AVI d’origine est conservé et un bouton « Réessayer l’envoi » est proposé.
+
+### v6.4 — suivi PTZ logiciel expérimental
+
+- L’app réutilise la commande PTZ CUSTOM 20553 déjà employée par les flèches manuelles.
+- `MotionDetector` estime le centre de la zone de changement de pixels (pas de reconnaissance faciale/personne).
+- Si l’option **Suivi PTZ automatique** est activée dans Réglages, un mouvement hors du centre déclenche au maximum une impulsion de 250 ms vers le côté concerné, suivie d’un STOP explicite. Une impulsion au plus par période de clip; aucun déplacement si la caméra est regardée en Live.
+- Option désactivée par défaut, réservée aux caméras dont les commandes PTZ ont été vérifiées. Tester d’abord sur une caméra en surveillant l’orientation; désactivation immédiate possible dans Réglages.

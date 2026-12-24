@@ -16,9 +16,14 @@ public class MotionDetector {
     private int[] prev = null;
     private int threshold = DEFAULT_THRESHOLD;
     private int lastScore = 0;
+    private float motionX = 0.5f;
+    private float motionY = 0.5f;
 
     public void setThreshold(int t) { threshold = t; }
     public int getLastScore() { return lastScore; }
+    /** Centre de gravité du changement d'image le plus récent, normalisé 0..1. */
+    public float getMotionX() { return motionX; }
+    public float getMotionY() { return motionY; }
 
     /**
      * Nourrit le détecteur avec une trame JPEG décodée en petite image.
@@ -33,10 +38,27 @@ public class MotionDetector {
             return false;
         }
         int diff = 0;
+        long weightSum = 0;
+        long weightedX = 0;
+        long weightedY = 0;
         for (int i = 0; i < gray.length; i++) {
-            diff += Math.abs(gray[i] - prev[i]);
+            int change = Math.abs(gray[i] - prev[i]);
+            diff += change;
+            // Ignore les petites variations de bruit et de compression JPEG.
+            int weight = Math.max(0, change - 18);
+            if (weight > 0) {
+                weightSum += weight;
+                weightedX += (long) (i % W) * weight;
+                weightedY += (long) (i / W) * weight;
+            }
         }
         lastScore = diff / gray.length;
+        if (weightSum > 0) {
+            motionX = (weightedX / (float) weightSum) / (W - 1);
+            motionY = (weightedY / (float) weightSum) / (H - 1);
+        } else {
+            motionX = motionY = 0.5f;
+        }
         boolean motion = lastScore > threshold;
         // ne mémoriser la référence que lentement (le fond évolue : luminosité)
         if (!motion) {
@@ -50,5 +72,5 @@ public class MotionDetector {
         return motion;
     }
 
-    public void reset() { prev = null; lastScore = 0; }
+    public void reset() { prev = null; lastScore = 0; motionX = motionY = 0.5f; }
 }
