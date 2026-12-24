@@ -72,6 +72,11 @@ Le dépôt GitHub est public. Ne pas ajouter à ce dépôt l’APK actuel ni une
 
 - Première tentative : commande PTZ CUSTOM 20553 avec une seule impulsion vers le centroïde du changement d’image. Ce n’était **pas** un suivi de personne. L’utilisateur a testé et confirmé que cela ne suivait pas la personne; cette implémentation est remplacée en v6.5.
 
+### v6.8 — garde anti-impulsions inutiles
+
+- Si 3 impulsions consécutives du même sens ne rapprochent pas la visée du centre de 8 % au moins (caméra en butée verticale, commande sans effet), le suivi se met en pause 15 s au lieu de marteler la caméra (constaté : 12 impulsions « bas » sans aucun effet avec la caméra butée en bas, l'enfant n'étant visible qu'en bas d'image).
+- Rappel d'exploitation : une caméra butée en haut ou en bas doit être ré-orientée à la main (flèches du Live) ; le recentrage d'usine de la salle TV pointe le plafond.
+
 ### v6.7 — réduction de la chauffe du téléphone passerelle
 
 - L'IA de personnes tourne en priorité **sur le GPU** (`Delegate.GPU`) avec repli CPU automatique si l'accélérateur refuse : la charge CPU diminue nettement (le téléphone passerelle chauffait : 3 flux P2P + détection + IA).
