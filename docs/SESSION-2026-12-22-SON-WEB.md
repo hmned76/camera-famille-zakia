@@ -72,6 +72,12 @@ Le dépôt GitHub est public. Ne pas ajouter à ce dépôt l’APK actuel ni une
 
 - Première tentative : commande PTZ CUSTOM 20553 avec une seule impulsion vers le centroïde du changement d’image. Ce n’était **pas** un suivi de personne. L’utilisateur a testé et confirmé que cela ne suivait pas la personne; cette implémentation est remplacée en v6.5.
 
+### v6.9.2 — le suivi reste actif pendant le Live
+
+- Fin de la suspension du suivi quand l'écran Live d'une caméra est ouvert : cause n°1 d'échecs des tests (« la caméra ne suit pas » alors que le Live était ouvert). Désormais les corrections PTZ de suivi fonctionnent aussi pendant le Live ; seule la gestion du flux reste suspendue (pas de re-demande de flux/reconnexion par le service, pour ne pas casser le direct).
+- L'info-bulle du Live indique « Suivi IA actif pendant ce Live ». Les flèches manuelles restent utilisables en même temps.
+- Les images de diagnostic portent désormais le nom de la caméra (ia-salle_TV-…, ia-cuisine-…) : les trois détecteurs partageaient le même dossier, ce qui faussait l'analyse des captures.
+
 ### v6.9 — bande verticale acceptée 55–85 % (demande utilisateur)
 
 - La visée n'est plus ramenée au centre exact : tant que le haut du corps de la personne reste entre **55 % et 85 %** de la hauteur de l'image, aucune correction verticale. En dessous de 55 % → incliner vers le haut ; au-dessus de 85 % → vers le bas. La caméra garde ainsi une vue naturelle de caméra murale et cesse de partir en butée sol/plafond.
