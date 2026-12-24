@@ -29,7 +29,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  */
 public final class PersonTracker implements AutoCloseable {
     private static final String TAG = "PersonTracker";
-    private static final long MIN_FRAME_INTERVAL_MS = 650;
+    private static final long MIN_FRAME_INTERVAL_MS = 1000;
     private static final float MIN_PERSON_SCORE = 0.36f;
 
     public interface Listener {
@@ -49,16 +49,30 @@ public final class PersonTracker implements AutoCloseable {
     public PersonTracker(Context context, Listener listener) throws Exception {
         this.listener = listener;
         this.appContext = context.getApplicationContext();
-        BaseOptions base = BaseOptions.builder()
-                .setModelAssetPath("person_detector.tflite")
-                .build();
+        // GPU d'abord (beaucoup moins de chaleur CPU), repli CPU automatique
+        // si l'accélérateur refuse le modèle ou l'appareil.
+        ObjectDetector chosen;
+        try {
+            chosen = createDetector(context, true);
+            Log.i(TAG, "IA sur GPU (moins de chauffe CPU)");
+        } catch (Throwable gpuError) {
+            Log.w(TAG, "GPU indisponible pour l'IA → repli CPU : " + gpuError);
+            chosen = createDetector(context, false);
+        }
+        this.detector = chosen;
+    }
+
+    private ObjectDetector createDetector(Context context, boolean gpu) {
+        BaseOptions.Builder baseBuilder = BaseOptions.builder()
+                .setModelAssetPath("person_detector.tflite");
+        if (gpu) baseBuilder.setDelegate(com.google.mediapipe.tasks.core.Delegate.GPU);
         ObjectDetector.ObjectDetectorOptions options =
                 ObjectDetector.ObjectDetectorOptions.builder()
-                        .setBaseOptions(base)
+                        .setBaseOptions(baseBuilder.build())
                         .setRunningMode(RunningMode.LIVE_STREAM)
                         .setDisplayNamesLocale("en")
                         // Seuil bas pour le diagnostic : on voit les scores faibles
-                        // dans les journaux, mais le suivi exige toujours 0,42.
+                        // dans les journaux, mais le suivi exige toujours 0,36.
                         .setScoreThreshold(0.30f)
                         .setMaxResults(5)
                         .setResultListener(this::onResult)
@@ -67,10 +81,10 @@ public final class PersonTracker implements AutoCloseable {
                             Log.w(TAG, "Erreur de détection : " + error.getMessage());
                         })
                         .build();
-        detector = ObjectDetector.createFromOptions(context.getApplicationContext(), options);
+        return ObjectDetector.createFromOptions(context.getApplicationContext(), options);
     }
 
-    /** Soumet au plus 1,5 image/s et abandonne les images si l'IA est occupée. */
+    /** Soumet au plus ~1 image/s et abandonne les images si l'IA est occupée. */
     public void submit(byte[] jpeg, int len) {
         if (closed || jpeg == null || len <= 0) return;
         long now = SystemClock.uptimeMillis();

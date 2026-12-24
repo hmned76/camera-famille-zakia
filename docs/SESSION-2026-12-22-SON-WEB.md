@@ -72,6 +72,12 @@ Le dépôt GitHub est public. Ne pas ajouter à ce dépôt l’APK actuel ni une
 
 - Première tentative : commande PTZ CUSTOM 20553 avec une seule impulsion vers le centroïde du changement d’image. Ce n’était **pas** un suivi de personne. L’utilisateur a testé et confirmé que cela ne suivait pas la personne; cette implémentation est remplacée en v6.5.
 
+### v6.7 — réduction de la chauffe du téléphone passerelle
+
+- L'IA de personnes tourne en priorité **sur le GPU** (`Delegate.GPU`) avec repli CPU automatique si l'accélérateur refuse : la charge CPU diminue nettement (le téléphone passerelle chauffait : 3 flux P2P + détection + IA).
+- Rythme d'analyse IA ramené de ~1,5 à **~1 image/s par caméra** (le suivi n'en pâtit pas : cadence PTZ inchangée, confirmation 2 détections/3 s toujours atteinte à 1 fps) ; les compressions JPEG inutiles du côté service sont aussi évitées (seuil aligné à 1 s).
+- **Qualité vidéo/image inchangée** : flux, relais live et uploads restent strictement identiques — seule la fréquence d'analyse IA et son moteur changent.
+
 ### v6.6 — suivi de personne validé en test réel (Moto G84 + salle TV)
 
 - Le modèle passe en **EfficientDet-Lite0 float16** (l'int8 ne détectait pas les personnes sur ces flux ; le float16 détecte à 0,4–0,95 sur les mêmes scènes). Modèle embarqué (~7 Mo), analyse locale.

@@ -414,8 +414,10 @@ public class MotionRecorderService extends Service {
 
         // Soumettre au détecteur IA avant la décimation partagée des compteurs
         // H264/YUV : sinon le suivi dépend du hasard du modulo des callbacks.
+        // ~1 image/s par caméra (le détecteur re-throttle de son côté) : assez
+        // pour suivre une personne qui marche, sans surchauffer le téléphone.
         if (store != null && store.autoTrackEnabled()
-                && now - w.lastPersonFrameAt >= 650) {
+                && now - w.lastPersonFrameAt >= 1000) {
             w.lastPersonFrameAt = now;
             try {
                 android.graphics.YuvImage img = new android.graphics.YuvImage(
