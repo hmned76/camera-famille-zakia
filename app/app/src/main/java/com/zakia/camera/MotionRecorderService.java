@@ -504,11 +504,12 @@ public class MotionRecorderService extends Service {
         }
     }
 
-    /** Détecte une personne (IA embarquée) dans les images et pilote son centre. */
+    /** Détecte une personne (IA embarquée) dans les images et pilote son centre.
+     *  Fonctionne aussi pendant le Live (choix v6.9.2) : seule la gestion du
+     *  flux reste suspendue via suspendedUid, pas les corrections PTZ. */
     private void updatePersonTracker(Watch w, byte[] jpg, int len) {
         if (!running || store == null || !store.autoTrackEnabled()
-                || !isPtzTestCamera(w)
-                || (suspendedUid != null && suspendedUid.equalsIgnoreCase(w.uid))) {
+                || !isPtzTestCamera(w)) {
             if (w.personTracker != null) {
                 w.personTracker.close();
                 w.personTracker = null;
@@ -519,7 +520,7 @@ public class MotionRecorderService extends Service {
             synchronized (w) {
                 if (w.personTracker == null) {
                     try {
-                        w.personTracker = new PersonTracker(getApplicationContext(),
+                        w.personTracker = new PersonTracker(getApplicationContext(), w.name,
                                 (x, y, score, area) -> steerToPerson(w, x, y, score, area));
                         Log.i(TAG, "Détecteur IA de personnes prêt pour « " + w.name + " »");
                     } catch (Throwable t) {
@@ -549,8 +550,7 @@ public class MotionRecorderService extends Service {
     private void steerToPerson(Watch w, float x, float y, float score, float area) {
         if (!running || store == null || !store.autoTrackEnabled()
                 || !isPtzTestCamera(w)
-                || w.streamSit < 0 || !CameraStore.isP2pUid(w.uid)
-                || (suspendedUid != null && suspendedUid.equalsIgnoreCase(w.uid))) return;
+                || w.streamSit < 0 || !CameraStore.isP2pUid(w.uid)) return;
         long now = System.currentTimeMillis();
         if (now - w.lastPersonSeenAt > 3000) {
             w.personConfirmations = 1;

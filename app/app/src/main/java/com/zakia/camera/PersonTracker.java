@@ -41,13 +41,15 @@ public final class PersonTracker implements AutoCloseable {
     private final AtomicBoolean inFlight = new AtomicBoolean(false);
     private final AtomicInteger resultCount = new AtomicInteger(0);
     private final Context appContext;
+    private final String cameraLabel;
     private volatile long lastSubmitted = 0;
     private volatile long lastAcceptedAt = 0;
     private volatile long lastDebugSaveAt = 0;
     private volatile boolean closed = false;
 
-    public PersonTracker(Context context, Listener listener) throws Exception {
+    public PersonTracker(Context context, String cameraLabel, Listener listener) throws Exception {
         this.listener = listener;
+        this.cameraLabel = cameraLabel == null ? "cam" : cameraLabel;
         this.appContext = context.getApplicationContext();
         // GPU d'abord (beaucoup moins de chaleur CPU), repli CPU automatique
         // si l'accélérateur refuse le modèle ou l'appareil.
@@ -138,7 +140,8 @@ public final class PersonTracker implements AutoCloseable {
             lastDebugSaveAt = nowMs;
             File dir = new File(appContext.getExternalFilesDir(null), "person-debug");
             if (!dir.exists()) dir.mkdirs();
-            File out = new File(dir, "ia-" + System.currentTimeMillis() + ".jpg");
+            String safeCam = cameraLabel.replaceAll("[^A-Za-z0-9]+", "_");
+            File out = new File(dir, "ia-" + safeCam + "-" + System.currentTimeMillis() + ".jpg");
             try (java.io.FileOutputStream fos = new java.io.FileOutputStream(out)) {
                 bitmap.compress(Bitmap.CompressFormat.JPEG, 70, fos);
             }

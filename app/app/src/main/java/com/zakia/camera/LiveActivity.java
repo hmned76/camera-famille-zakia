@@ -579,7 +579,7 @@ public class LiveActivity extends AppCompatActivity {
                     status("Connexion directe au salon…");
                     MotionRecorderService.suspendedUid = uid;
                     if (store != null && store.autoTrackEnabled()) {
-                        toast("⚠️ Suivi IA suspendu tant que ce Live est ouvert");
+                        toast("ℹ️ Suivi IA actif pendant ce Live (les flèches manuelles restent possibles)");
                     }
                     CrashReporter.mark("Live: salon - flux force malgre statut " + code);
                     startVideo();
@@ -595,7 +595,7 @@ public class LiveActivity extends AppCompatActivity {
             // (sinon le Live et le service se battent et la caméra coupe tout)
             MotionRecorderService.suspendedUid = uid;
             if (store != null && store.autoTrackEnabled()) {
-                toast("⚠️ Suivi IA suspendu tant que ce Live est ouvert");
+                toast("ℹ️ Suivi IA actif pendant ce Live (les flèches manuelles restent possibles)");
             }
             startVideo();
         }));
