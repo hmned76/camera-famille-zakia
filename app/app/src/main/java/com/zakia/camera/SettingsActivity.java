@@ -138,6 +138,23 @@ public class SettingsActivity extends AppCompatActivity {
             refreshMotherUi.run();
             toast("Enregistrement lancé (90 s) : place ta mère devant la caméra, face à elle, bien éclairée.");
         });
+        android.widget.Button btnPhotoMother = findViewById(R.id.btn_photo_mother);
+        btnPhotoMother.setOnClickListener(v -> {
+            if (!store.motherConsent()) {
+                toast("Coche d’abord l’accord de ta mère.");
+                return;
+            }
+            android.content.Intent pick = new android.content.Intent(
+                    android.content.Intent.ACTION_GET_CONTENT);
+            pick.setType("image/*");
+            try {
+                startActivityForResult(
+                        android.content.Intent.createChooser(pick, "Choisis une photo nette de ta mère"),
+                        555);
+            } catch (Throwable t) {
+                toast("Impossible d’ouvrir la galerie : " + t);
+            }
+        });
         swFollowMotherOnly.setOnCheckedChangeListener((btn, on) -> {
             if (on && !store.hasMotherReference()) {
                 swFollowMotherOnly.setChecked(false);
@@ -212,6 +229,79 @@ public class SettingsActivity extends AppCompatActivity {
                 toast("Surveillance de mouvement désactivée");
             }
         });
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, android.content.Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != 555 || resultCode != RESULT_OK || data == null) return;
+        try {
+            android.net.Uri uri = data.getData();
+            if (uri == null) { toast("Aucune photo choisie"); return; }
+            // Décode en limitant la taille (une grande photo suffit à ~1280 px).
+            android.graphics.BitmapFactory.Options opts = new android.graphics.BitmapFactory.Options();
+            opts.inJustDecodeBounds = true;
+            try (java.io.InputStream is = getContentResolver().openInputStream(uri)) {
+                android.graphics.BitmapFactory.decodeStream(is, null, opts);
+            }
+            opts.inJustDecodeBounds = false;
+            opts.inSampleSize = Math.max(1, Math.max(
+                    opts.outWidth, opts.outHeight) / 1280);
+            android.graphics.Bitmap photo;
+            try (java.io.InputStream is = getContentResolver().openInputStream(uri)) {
+                photo = android.graphics.BitmapFactory.decodeStream(is, null, opts);
+            }
+            if (photo == null) { toast("Photo illisible"); return; }
+            // Détecte le plus grand visage de la photo (BlazeFace, mode IMAGE).
+            com.google.mediapipe.tasks.core.BaseOptions fBase =
+                    com.google.mediapipe.tasks.core.BaseOptions.builder()
+                            .setModelAssetPath("face_detector.tflite").build();
+            com.google.mediapipe.tasks.vision.facedetector.FaceDetector.FaceDetectorOptions fOpts =
+                    com.google.mediapipe.tasks.vision.facedetector.FaceDetector.FaceDetectorOptions.builder()
+                            .setBaseOptions(fBase)
+                            .setRunningMode(com.google.mediapipe.tasks.vision.core.RunningMode.IMAGE)
+                            .setMinDetectionConfidence(0.35f)
+                            .build();
+            com.google.mediapipe.tasks.vision.facedetector.FaceDetector fd =
+                    com.google.mediapipe.tasks.vision.facedetector.FaceDetector.createFromOptions(
+                            getApplicationContext(), fOpts);
+            com.google.mediapipe.framework.image.MPImage mpImg =
+                    new com.google.mediapipe.framework.image.BitmapImageBuilder(photo).build();
+            com.google.mediapipe.tasks.vision.facedetector.FaceDetectorResult res = fd.detect(mpImg);
+            android.graphics.RectF best = null;
+            float bestScore = 0f;
+            for (com.google.mediapipe.tasks.components.containers.Detection d : res.detections()) {
+                float s = 0f;
+                for (com.google.mediapipe.tasks.components.containers.Category c : d.categories()) {
+                    s = Math.max(s, c.score());
+                }
+                if (s > bestScore) { bestScore = s; best = d.boundingBox(); }
+            }
+            mpImg.close();
+            fd.close();
+            if (best == null) {
+                photo.recycle();
+                toast("Aucun visage détecté dans cette photo — essaie une photo de face, nette.");
+                return;
+            }
+            FaceEmbedding emb = new FaceEmbedding(getApplicationContext());
+            try {
+                best.inset(-best.width() * 0.10f, -best.height() * 0.10f);
+                float[] vector = emb.embed(photo, best);
+                if (vector == null) {
+                    toast("Visage trop petit sur cette photo — essaie une photo plus rapprochée.");
+                } else {
+                    store.addMotherReference(vector);
+                    refreshMotherUi.run();
+                    toast("Photo de maman ajoutée comme référence ✓");
+                }
+            } finally {
+                emb.close();
+                photo.recycle();
+            }
+        } catch (Throwable t) {
+            toast("Photo non traitée : " + t);
+        }
     }
 
     @Override

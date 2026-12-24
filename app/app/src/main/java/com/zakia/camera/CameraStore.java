@@ -134,37 +134,79 @@ public class CameraStore {
         prefs.edit().putLong("mother_enroll_at", 0L).apply();
     }
 
-    /** Empreinte de référence (JSON de 192 floats L2-normalisés) ou null. */
-    public float[] motherReference() {
-        String json = prefs.getString("mother_reference", null);
-        if (json == null || json.isEmpty()) return null;
-        try {
-            org.json.JSONArray arr = new org.json.JSONArray(json);
-            float[] out = new float[arr.length()];
-            for (int i = 0; i < arr.length(); i++) out[i] = (float) arr.getDouble(i);
-            return out.length == 192 ? out : null;
-        } catch (Throwable t) {
-            return null;
+    /** Références du visage de maman (jusqu'à 3 empreintes : direct + photos). */
+    public java.util.List<float[]> motherReferences() {
+        java.util.List<float[]> out = new java.util.ArrayList<>();
+        String json = prefs.getString("mother_refs", null);
+        if (json != null && !json.isEmpty()) {
+            try {
+                org.json.JSONArray arr = new org.json.JSONArray(json);
+                for (int i = 0; i < arr.length(); i++) {
+                    org.json.JSONArray e = arr.getJSONArray(i);
+                    if (e.length() != 192) continue;
+                    float[] emb = new float[192];
+                    for (int j = 0; j < 192; j++) emb[j] = (float) e.getDouble(j);
+                    out.add(emb);
+                }
+            } catch (Throwable ignored) { }
         }
+        // Compatibilité avec l'ancien format (une seule empreinte).
+        String legacy = prefs.getString("mother_reference", null);
+        if (out.isEmpty() && legacy != null && !legacy.isEmpty()) {
+            try {
+                org.json.JSONArray arr = new org.json.JSONArray(legacy);
+                if (arr.length() == 192) {
+                    float[] emb = new float[192];
+                    for (int j = 0; j < 192; j++) emb[j] = (float) arr.getDouble(j);
+                    out.add(emb);
+                }
+            } catch (Throwable ignored) { }
+        }
+        return out;
     }
+
+    /** Remplace la première référence (échantillons du direct). */
     public void setMotherReference(float[] emb, int samples) {
         if (emb == null) {
-            prefs.edit().remove("mother_reference").remove("mother_samples").apply();
+            prefs.edit().remove("mother_refs").remove("mother_reference")
+                    .remove("mother_samples").apply();
             return;
         }
         try {
-            org.json.JSONArray arr = new org.json.JSONArray();
-            for (float v : emb) arr.put(v);
-            prefs.edit().putString("mother_reference", arr.toString())
-                    .putInt("mother_samples", samples).apply();
-        } catch (Throwable t) {
-            // put(double) refuse NaN/Infini : jamais attendu avec un modèle sain.
+            java.util.List<float[]> refs = new java.util.ArrayList<>();
+            java.util.List<float[]> existing = motherReferences();
+            if (!existing.isEmpty()) refs.add(existing.get(0)); // échantillons du direct
+            else refs.add(emb);
+            saveMotherRefs(refs);
+            prefs.edit().putInt("mother_samples", samples).apply();
+        } catch (Throwable ignored) { }
+    }
+
+    /** Ajoute une référence (ex : une photo), max 3 au total. */
+    public void addMotherReference(float[] emb) {
+        if (emb == null) return;
+        try {
+            java.util.List<float[]> refs = new java.util.ArrayList<>(motherReferences());
+            if (refs.size() >= 3) return;
+            refs.add(emb);
+            saveMotherRefs(refs);
+        } catch (Throwable ignored) { }
+    }
+
+    private void saveMotherRefs(java.util.List<float[]> refs) throws org.json.JSONException {
+        org.json.JSONArray arr = new org.json.JSONArray();
+        for (float[] e : refs) {
+            org.json.JSONArray a = new org.json.JSONArray();
+            for (float v : e) a.put(v);
+            arr.put(a);
         }
+        prefs.edit().putString("mother_refs", arr.toString()).apply();
     }
     public int motherSampleCount() { return prefs.getInt("mother_samples", 0); }
-    public boolean hasMotherReference() { return motherReference() != null; }
+    public boolean hasMotherReference() { return !motherReferences().isEmpty(); }
     public void forgetMother() {
-        prefs.edit().remove("mother_reference").remove("mother_samples")
+        prefs.edit().remove("mother_refs").remove("mother_reference")
+                .remove("mother_samples")
                 .putBoolean("follow_mother_only", false)
                 .putLong("mother_enroll_at", 0L).apply();
     }

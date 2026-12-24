@@ -287,9 +287,9 @@ public final class PersonTracker implements AutoCloseable {
                 }
             }
 
-            // Empreintes + comparaison avec la référence de maman.
+            // Empreintes + comparaison avec les références de maman.
             boolean followOnly = store.followMotherOnly();
-            float[] ref = store.motherReference();
+            java.util.List<float[]> refs = store.motherReferences();
             boolean enrollActive = isEnrollWindowActive();
             if (faceEmbedding != null && faceEmbedding.isReady()) {
                 for (Candidate c : candidates) {
@@ -297,23 +297,26 @@ public final class PersonTracker implements AutoCloseable {
                     RectF cropBox = new RectF(c.faceBox);
                     cropBox.inset(-c.faceBox.width() * 0.10f, -c.faceBox.height() * 0.10f);
                     c.embedding = faceEmbedding.embed(currentFrame, cropBox);
-                    if (c.embedding != null && ref != null) {
-                        c.cosine = FaceEmbedding.similarity(c.embedding, ref);
+                    if (c.embedding != null && !refs.isEmpty()) {
+                        for (float[] r : refs) {
+                            c.cosine = Math.max(c.cosine,
+                                    FaceEmbedding.similarity(c.embedding, r));
+                        }
                     }
                 }
             }
 
             // Fenêtre d'enregistrement : capturer/affiner la référence de maman.
-            if (enrollActive) handleEnrollment(candidates, ref);
+            if (enrollActive) handleEnrollment(candidates, refs);
 
-            // Recharge la référence : l'enregistrement peut l'avoir créée.
-            ref = store.motherReference();
+            // Recharge les références : l'enregistrement peut les avoir créées.
+            refs = store.motherReferences();
             followOnly = store.followMotherOnly();
             long nowMs = System.currentTimeMillis();
 
             Candidate chosen = null;
             String via = null;
-            if (followOnly && ref != null && !candidates.isEmpty()) {
+            if (followOnly && !refs.isEmpty() && !candidates.isEmpty()) {
                 // 1) Un visage correspond à maman → on la suit.
                 Candidate mother = null;
                 for (Candidate c : candidates) {
@@ -406,8 +409,8 @@ public final class PersonTracker implements AutoCloseable {
                 && store.motherConsent();
     }
 
-    /** Capture/affine la référence de maman pendant la fenêtre de 90 s. */
-    private void handleEnrollment(List<Candidate> candidates, float[] ref) {
+    /** Capture/affine les références de maman pendant la fenêtre de 90 s. */
+    private void handleEnrollment(List<Candidate> candidates, List<float[]> refs) {
         long requestedAt = store.motherEnrollRequestedAt();
         long now = System.currentTimeMillis();
         // Fin de fenêtre : bilan (succès si au moins 1 échantillon retenu).
@@ -425,24 +428,30 @@ public final class PersonTracker implements AutoCloseable {
         }
         for (Candidate c : candidates) {
             if (c.faceBox == null || c.embedding == null) continue;
-            if (ref == null) {
+            if (refs.isEmpty()) {
                 store.setMotherReference(c.embedding, 1);
-                ref = c.embedding;
+                refs = store.motherReferences();
                 toast("1er échantillon du visage capturé ✓ continue à regarder la caméra");
                 Log.i(TAG, "Enregistrement maman : 1re empreinte enregistrée");
             } else {
-                float cos = FaceEmbedding.similarity(c.embedding, ref);
-                if (cos >= MOTHER_MATCH_THRESHOLD
-                        && store.motherSampleCount() < 15) {
+                // Affine la référence la plus proche si le visage correspond.
+                float bestCos = -1f;
+                int bestIdx = -1;
+                for (int i = 0; i < refs.size(); i++) {
+                    float cos = FaceEmbedding.similarity(c.embedding, refs.get(i));
+                    if (cos > bestCos) { bestCos = cos; bestIdx = i; }
+                }
+                if (bestIdx >= 0 && bestCos >= MOTHER_MATCH_THRESHOLD
+                        && store.motherSampleCount() < 15 && bestIdx == 0) {
                     java.util.List<float[]> pair = new ArrayList<>();
-                    pair.add(ref);
+                    pair.add(refs.get(0));
                     pair.add(c.embedding);
                     float[] avg = FaceEmbedding.average(pair);
                     if (avg != null) {
                         store.setMotherReference(avg, store.motherSampleCount() + 1);
-                        ref = avg;
+                        refs = store.motherReferences();
                         Log.i(TAG, "Enregistrement maman : empreinte affinée (cos="
-                                + String.format(java.util.Locale.US, "%.2f", cos)
+                                + String.format(java.util.Locale.US, "%.2f", bestCos)
                                 + ", total=" + store.motherSampleCount() + ")");
                     }
                 }
