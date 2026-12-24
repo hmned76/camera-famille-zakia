@@ -65,27 +65,38 @@ final class WakeAlerter {
     /** Push ntfy vers le téléphone de la famille (URL ntfy.sh/<sujet>). */
     static void pushNtfy(String url, String cameraName) {
         if (url == null || url.trim().isEmpty()) return;
-        String base = url.trim();
-        if (!base.startsWith("http")) base = "https://" + base;
-        String heure = heure();
-        String body = "Ta mère s'est réveillée — visage reconnu\nCaméra : "
-                + cameraName + "\nHeure : " + heure;
-        Request req = new Request.Builder()
-                .url(base)
-                .addHeader("Title", "Maman s'est réveillée")
-                .addHeader("Priority", "high")
-                .addHeader("Tags", "bell")
-                .post(RequestBody.create(body, TEXT))
-                .build();
-        CLIENT.newCall(req).enqueue(new okhttp3.Callback() {
-            @Override public void onFailure(okhttp3.Call call, java.io.IOException e) {
-                Log.w(TAG, "Push ntfy échoué : " + e);
+        try {
+            String base = url.trim();
+            if (!base.startsWith("http")) base = "https://" + base;
+            if (okhttp3.HttpUrl.parse(base) == null) {
+                Log.w(TAG, "URL ntfy invalide : " + base);
+                return;
             }
-            @Override public void onResponse(okhttp3.Call call, Response response) {
-                Log.i(TAG, "Push ntfy : HTTP " + response.code());
-                response.close();
-            }
-        });
+            // Les en-têtes HTTP n'acceptent pas les accents (é, è…) :
+            // titre en ASCII, le corps du message reste en français.
+            String heure = heure();
+            String body = "Ta mère s'est réveillée — visage reconnu\nCaméra : "
+                    + cameraName + "\nHeure : " + heure;
+            Request req = new Request.Builder()
+                    .url(base)
+                    .addHeader("Title", "Maman s'est reveillee")
+                    .addHeader("Priority", "high")
+                    .addHeader("Tags", "bell")
+                    .post(RequestBody.create(body, TEXT))
+                    .build();
+            CLIENT.newCall(req).enqueue(new okhttp3.Callback() {
+                @Override public void onFailure(okhttp3.Call call, java.io.IOException e) {
+                    Log.w(TAG, "Push ntfy échoué : " + e);
+                }
+                @Override public void onResponse(okhttp3.Call call, Response response) {
+                    Log.i(TAG, "Push ntfy : HTTP " + response.code());
+                    response.close();
+                }
+            });
+        } catch (Throwable t) {
+            // Jamais de crash à cause d'une notification.
+            Log.w(TAG, "Push ntfy impossible : " + t);
+        }
     }
 
     private static String heure() {
