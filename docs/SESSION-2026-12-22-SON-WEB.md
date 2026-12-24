@@ -72,6 +72,11 @@ Le dépôt GitHub est public. Ne pas ajouter à ce dépôt l’APK actuel ni une
 
 - Première tentative : commande PTZ CUSTOM 20553 avec une seule impulsion vers le centroïde du changement d’image. Ce n’était **pas** un suivi de personne. L’utilisateur a testé et confirmé que cela ne suivait pas la personne; cette implémentation est remplacée en v6.5.
 
+### v6.9 — bande verticale acceptée 55–85 % (demande utilisateur)
+
+- La visée n'est plus ramenée au centre exact : tant que le haut du corps de la personne reste entre **55 % et 85 %** de la hauteur de l'image, aucune correction verticale. En dessous de 55 % → incliner vers le haut ; au-dessus de 85 % → vers le bas. La caméra garde ainsi une vue naturelle de caméra murale et cesse de partir en butée sol/plafond.
+- Corrections horizontales inchangées (zone morte ±12 % autour du centre).
+
 ### v6.8 — garde anti-impulsions inutiles
 
 - Si 3 impulsions consécutives du même sens ne rapprochent pas la visée du centre de 8 % au moins (caméra en butée verticale, commande sans effet), le suivi se met en pause 15 s au lieu de marteler la caméra (constaté : 12 impulsions « bas » sans aucun effet avec la caméra butée en bas, l'enfant n'étant visible qu'en bas d'image).
