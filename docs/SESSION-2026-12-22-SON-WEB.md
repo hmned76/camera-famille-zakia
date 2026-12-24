@@ -81,6 +81,20 @@ Le dépôt GitHub est public. Ne pas ajouter à ce dépôt l’APK actuel ni une
 - Suivi : si un visage correspond → suivi visé sur ce visage ; si son visage n'est plus visible → continuité courte (4,5 s) puis pause ; visages présents mais non reconnus → ignorés. Hors mode « maman uniquement », comportement générique inchangé.
 - v6.10 intermédiaire : détection de visage pour la visée (BlazeFace) + analyse IA remontée à ~1,5 image/s (GPU) pour mieux suivre un enfant qui bouge vite, seuil personne abaissé à 0,32.
 
+### v6.12 — alerte « maman s'est réveillée »
+
+- Quand son visage est reconnu après **30 minutes d'absence** (elle dormait), l'app envoie :
+  - une **notification locale** sur le téléphone passerelle (canal « Réveil de maman », importance haute) ;
+  - un **push ntfy** optionnel vers le téléphone de la famille (URL ntfy.sh configurée dans Réglages ; texte uniquement — jamais d'image ni de données du visage).
+- Réglages → section maman : interrupteur « Me notifier quand maman se réveille » (exige une référence de visage), champ URL ntfy, bouton « Tester la notification ».
+- Logique anti-spam : la détection régulière en journée ne déclenche rien ; seul le retour après une longue absence alerte.
+
+### v6.11.1 → v6.11.3 — finitions de la section maman
+
+- v6.11.1 : version de l'app visible en bas de l'accueil (bleu clair) et dans Réglages (demande utilisateur).
+- v6.11.2 : ajout d'une référence **par photo** (jusqu'à 3 empreintes : direct + photos) — bouton « Ajouter une photo de maman » avec détecteur de visage sur l'image choisie.
+- v6.11.3 : **écran Réglages défilant** — la section maman était coupée en bas de l'écran (invisible), le contenu est désormais dans un ScrollView ; les captures d'écran ADB ont permis de diagnostiquer et de montrer les boutons.
+
 ### v6.9.3 — vertical quasi verrouillé + horizontal plus réactif (demande utilisateur)
 
 - La bande verticale acceptée passe de 55–85 % à **35–85 %** : les petits inclinages vers le haut constatés quand l'enfant marchait disparaissent ; la caméra garde sa hauteur actuelle et ne corrige la verticale que si la visée sort nettement (maisée sol/plafond).
