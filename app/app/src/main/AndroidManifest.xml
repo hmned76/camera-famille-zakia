@@ -26,7 +26,16 @@
         android:icon="@mipmap/ic_launcher"
         android:theme="@style/Theme.Zakia"
         android:usesCleartextTraffic="true"
+        android:largeHeap="true"
         android:allowBackup="true">
+        <service
+            android:name=".DoorbellBridgeService"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
 
         <activity
             android:name=".SplashActivity"

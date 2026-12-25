@@ -350,6 +350,18 @@ public class CameraStore {
         prefs.edit().putBoolean("unknown_alert_enabled", on).apply();
     }
 
+    // --- v6.18 : pont des sonnettes (LinkLemo et apps similaires) ---
+    /** Capte les notifications de l'app de sonnette sur cet appareil. */
+    public boolean doorbellBridgeEnabled() { return prefs.getBoolean("doorbell_bridge_enabled", false); }
+    public void setDoorbellBridgeEnabled(boolean on) {
+        prefs.edit().putBoolean("doorbell_bridge_enabled", on).apply();
+    }
+    /** Mot-clé du paquet de l'app de sonnette (ex : « lemo »). */
+    public String doorbellPackageFilter() { return prefs.getString("doorbell_pkg_filter", "lemo"); }
+    public void setDoorbellPackageFilter(String f) {
+        prefs.edit().putString("doorbell_pkg_filter", f == null ? "" : f.trim()).apply();
+    }
+
     // --- Alerte réveil de maman ---
     /** Me notifier quand maman réapparaît après 30 min d'absence. */
     public boolean wakeAlertEnabled() { return prefs.getBoolean("wake_alert_enabled", false); }

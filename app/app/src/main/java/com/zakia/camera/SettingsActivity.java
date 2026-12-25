@@ -260,6 +260,34 @@ public class SettingsActivity extends AppCompatActivity {
                     ? "Alerte inconnu activée : tu seras notifié si un visage inconnu apparaît."
                     : "Alerte inconnu désactivée.");
         });
+
+        // --- v6.18 : pont des sonnettes (LinkLemo et apps similaires) ---
+        androidx.appcompat.widget.SwitchCompat swDoorbell = findViewById(R.id.sw_doorbell_bridge);
+        android.widget.EditText etDoorbellPkg = findViewById(R.id.et_doorbell_pkg);
+        android.widget.Button btnNotifAccess = findViewById(R.id.btn_notif_access);
+        etDoorbellPkg.setText(store.doorbellPackageFilter());
+        swDoorbell.setChecked(store.doorbellBridgeEnabled());
+        swDoorbell.setOnCheckedChangeListener((btn, on) -> {
+            store.setDoorbellBridgeEnabled(on);
+            store.setDoorbellPackageFilter(etDoorbellPkg.getText().toString().trim());
+            if (on) {
+                toast("Pont des sonnettes activé — installe l’app de sonnette ici et accorde l’accès aux notifications.");
+                try {
+                    startActivity(new android.content.Intent(
+                            android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS));
+                } catch (Throwable ignored) { }
+            } else {
+                toast("Pont des sonnettes désactivé.");
+            }
+        });
+        btnNotifAccess.setOnClickListener(v -> {
+            try {
+                startActivity(new android.content.Intent(
+                        android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS));
+            } catch (Throwable t) {
+                toast("Écran introuvable : " + t);
+            }
+        });
         swFollowMotherOnly.setOnCheckedChangeListener((btn, on) -> {
             if (on && !store.hasMotherReference()) {
                 swFollowMotherOnly.setChecked(false);

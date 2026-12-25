@@ -233,6 +233,33 @@
             android:text="🚨 Me notifier si une personne INCONNUE apparaît" />
 
         <androidx.appcompat.widget.SwitchCompat
+            android:id="@+id/sw_doorbell_bridge"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:textColor="#E6EBF5"
+            android:text="🔔 Pont des sonnettes (capte l’app de sonnette Wi‑Fi)" />
+
+        <EditText
+            android:id="@+id/et_doorbell_pkg"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:textColor="#E6EBF5"
+            android:textColorHint="#9BA7C0"
+            android:backgroundTint="#7FC7FF"
+            android:hint="mot-clé de l’app de sonnette (ex : lemo)"
+            android:inputType="text"
+            android:textSize="12sp" />
+
+        <Button
+            android:id="@+id/btn_notif_access"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:text="🔓 Autoriser l’accès aux notifications" />
+
+        <androidx.appcompat.widget.SwitchCompat
             android:id="@+id/sw_follow_mother_only"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"

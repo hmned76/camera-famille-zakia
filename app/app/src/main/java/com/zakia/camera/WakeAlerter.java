@@ -99,6 +99,58 @@ final class WakeAlerter {
         }
     }
 
+    /** Notification locale « on sonne à la porte » (tablette). */
+    static void notifyDoorbell(Context context, String detail) {
+        try {
+            NotificationManager nm =
+                    (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (Build.VERSION.SDK_INT >= 26) {
+                nm.createNotificationChannel(new NotificationChannel(CHANNEL_ID,
+                        "Réveil de maman", NotificationManager.IMPORTANCE_HIGH));
+            }
+            Notification.Builder b = (Build.VERSION.SDK_INT >= 26)
+                    ? new Notification.Builder(context, CHANNEL_ID)
+                    : new Notification.Builder(context);
+            b.setSmallIcon(android.R.drawable.ic_btn_speak_now)
+                    .setContentTitle("🔔 On sonne à la porte !")
+                    .setContentText(detail)
+                    .setAutoCancel(true);
+            nm.notify(2003, b.build());
+            Log.i(TAG, "Notification locale sonnette");
+        } catch (Throwable t) {
+            Log.w(TAG, "Notification locale impossible : " + t);
+        }
+    }
+
+    /** Push ntfy « on sonne à la porte » vers le téléphone de la famille. */
+    static void pushDoorbell(String url, String detail, String heure) {
+        if (url == null || url.trim().isEmpty()) return;
+        try {
+            String base = url.trim();
+            if (!base.startsWith("http")) base = "https://" + base;
+            if (okhttp3.HttpUrl.parse(base) == null) return;
+            String body = "🔔 On sonne à la porte !\n" + detail + "\nHeure : " + heure;
+            Request req = new Request.Builder()
+                    .url(base)
+                    .addHeader("Title", "On sonne a la porte")
+                    .addHeader("Priority", "high")
+                    .addHeader("Tags", "doorbell")
+                    .post(RequestBody.create(body, TEXT))
+                    .build();
+            CLIENT.newCall(req).enqueue(new okhttp3.Callback() {
+                @Override public void onFailure(okhttp3.Call call, java.io.IOException e) {
+                    Log.w(TAG, "Push ntfy échoué : " + e);
+                }
+                @Override public void onResponse(okhttp3.Call call, Response response) {
+                    Log.i(TAG, "Push ntfy : HTTP " + response.code());
+                    response.close();
+                }
+            });
+        } catch (Throwable t) {
+            Log.w(TAG, "Push ntfy impossible : " + t);
+        }
+    }
+
     /** Notification locale « personne inconnue » (téléphone passerelle). */
     static void notifyUnknown(Context context, String cameraName) {
         try {
@@ -123,8 +175,7 @@ final class WakeAlerter {
         }
     }
 
-    /** Push ntfy « personne inconnue » vers le téléphone de la famille. */
-    static void pushUnknown(String url, String cameraName) {
+    /** Push ntfy « personne inconnue » vers le téléphone de la famille. */    static void pushUnknown(String url, String cameraName) {
         if (url == null || url.trim().isEmpty()) return;
         try {
             String base = url.trim();
