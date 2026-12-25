@@ -73,6 +73,7 @@ public final class PersonTracker implements AutoCloseable {
     private volatile long lastMotherMatchAt = 0;
     private volatile long lastGateLogAt = 0;
     private volatile long enrollWindowHandled = 0;
+    private volatile long lastAutoLearnAt = 0;
     /** L'image soumise en cours d'analyse (pour l'empreinte du visage). */
     private volatile Bitmap currentFrame;
     private volatile boolean closed = false;
@@ -387,6 +388,12 @@ public final class PersonTracker implements AutoCloseable {
                 }
             }
             if (motherMatchedHere) {
+                // v6.16.1 — APPRENTISSAGE AUTOMATIQUE : quand maman est reconnue
+                // avec confiance sous un angle/éclairage NOUVEAU (différent des
+                // références connues), l'IA l'ajoute comme référence. La
+                // reconnaissance s'améliore d'elle-même dans les 3 caméras
+                // (jour, nuit IR, hijab de couleur différente…).
+                maybeAutoLearn(candidates, refs, nowMs);
                 long prevSeen = lastMotherSeenGlobal;
                 lastMotherSeenGlobal = nowMs;
                 if (prevSeen != 0 && nowMs - prevSeen >= WAKE_GAP_MS
@@ -449,6 +456,33 @@ public final class PersonTracker implements AutoCloseable {
         if (now - lastGateLogAt < intervalMs && lastGateLogAt != 0) return;
         lastGateLogAt = now;
         Log.d(TAG, msg);
+    }
+
+    /**
+     * v6.16.1 — apprentissage automatique de maman : si son visage est reconnu
+     * avec une confiance SOLIDE (cos ≥ 0,58) sous un point de vue NOUVEAU
+     * (similitude avec les références existantes < 0,88), on ajoute cette
+     * empreinte comme référence (max 3 au total, au plus 1 toutes les 10 min
+     * par caméra). La reconnaissance couvre ainsi jour/nuit, angles et
+     * couleurs de hijab dans les 3 caméras, sans aucune action de la famille.
+     */
+    private void maybeAutoLearn(List<Candidate> candidates, List<float[]> refs, long nowMs) {
+        if (faceEmbedding == null || !faceEmbedding.isReady()) return;
+        if (refs.size() >= 3 || nowMs - lastAutoLearnAt < 10 * 60 * 1000L) return;
+        for (Candidate c : candidates) {
+            if (c.embedding == null || c.cosine < 0.58f) continue;
+            float closest = -1f;
+            for (float[] r : refs) {
+                closest = Math.max(closest, FaceEmbedding.similarity(c.embedding, r));
+            }
+            if (closest >= 0.88f) continue; // déjà connu, rien à apprendre
+            store.addMotherReference(c.embedding);
+            lastAutoLearnAt = nowMs;
+            Log.i(TAG, "IA apprend un nouveau point de vue de maman (réf "
+                    + (refs.size() + 1) + "/3, cos=" + String.format(java.util.Locale.US,
+                    "%.2f", c.cosine) + ") — reconnaissance renforcée");
+            return; // un seul ajout par analyse
+        }
     }
 
     private boolean isEnrollWindowActive() {
