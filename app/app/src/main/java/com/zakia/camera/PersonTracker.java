@@ -181,8 +181,9 @@ public final class PersonTracker implements AutoCloseable {
             saveDebugFrame(bitmap);
             image = new BitmapImageBuilder(bitmap).build();
             detector.detectAsync(image, now);
-            // Le callback libère MPImage et l'image après la fin de l'inférence.
-            currentFrame = bitmap;
+            // MediaPipe peut recycler le bitmap interne après analyse : on
+            // garde une COPIE pour l'empreinte du visage (reconnaissance).
+            currentFrame = bitmap.copy(Bitmap.Config.ARGB_8888, false);
             bitmap = null;
             image = null;
         } catch (Throwable t) {

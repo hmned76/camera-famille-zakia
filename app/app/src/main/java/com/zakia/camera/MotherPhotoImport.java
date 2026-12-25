@@ -70,6 +70,8 @@ final class MotherPhotoImport {
                 opts.inSampleSize = Math.max(1, Math.max(opts.outWidth, opts.outHeight) / 1280);
                 Bitmap photo = BitmapFactory.decodeByteArray(jpg, 0, jpg.length, opts);
                 if (photo == null) { done.onResult(false, "photo illisible"); return; }
+                Log.d(TAG, "Photo téléchargée : " + jpg.length + " octets, décodée "
+                        + photo.getWidth() + "x" + photo.getHeight());
 
                 BaseOptions base = BaseOptions.builder()
                         .setModelAssetPath("face_detector.tflite").build();
@@ -84,30 +86,35 @@ final class MotherPhotoImport {
                 MPImage img = new BitmapImageBuilder(photo).build();
                 FaceDetectorResult res = fd.detect(img);
                 RectF best = null;
-                float bestScore = 0f;
+                float bestArea = 0f;
                 for (Detection d : res.detections()) {
                     float s = 0f;
                     for (com.google.mediapipe.tasks.components.containers.Category c
                             : d.categories()) s = Math.max(s, c.score());
-                    if (s > bestScore) { bestScore = s; best = d.boundingBox(); }
-                }
-                img.close();
-                fd.close();
-                if (best == null) {
-                    photo.recycle();
-                    done.onResult(false, "aucun visage détecté dans la photo");
-                    return;
+                    if (s < 0.30f) continue;
+                    RectF b = d.boundingBox();
+                    float area = b.width() * b.height();
+                    // Le PLUS GRAND visage gagne (un petit faux positif sur le
+                    // décor pouvait gagner avec le tri par score).
+                    if (area > bestArea) { bestArea = area; best = b; }
                 }
                 best.inset(-best.width() * 0.10f, -best.height() * 0.10f);
+                Log.d(TAG, "Visage retenu : " + best.width() + "x" + best.height()
+                        + " à (" + best.left + "," + best.top + ")");
+                // COPIE avant img.close() : MediaPipe peut recycler le bitmap.
+                Bitmap photoForEmbed = photo.copy(Bitmap.Config.ARGB_8888, false);
+                img.close();
+                fd.close();
                 FaceEmbedding emb = new FaceEmbedding(context.getApplicationContext());
                 float[] vector;
                 try {
-                    vector = emb.embed(photo, best);
+                    vector = emb.embed(photoForEmbed, best);
                 } finally {
                     emb.close();
                 }
-                photo.recycle();
-                if (vector == null) { done.onResult(false, "visage trop petit dans la photo"); return; }
+                photoForEmbed.recycle();
+                try { photo.recycle(); } catch (Throwable ignored) { }
+                if (vector == null) { done.onResult(false, "empreinte du visage impossible"); return; }
                 store.addMotherReference(vector);
                 Log.i(TAG, "Photo importée à distance → empreinte maman ajoutée ✓");
                 done.onResult(true, "référence de maman ajoutée depuis la photo");

@@ -305,13 +305,17 @@ public class SettingsActivity extends AppCompatActivity {
                     new com.google.mediapipe.framework.image.BitmapImageBuilder(photo).build();
             com.google.mediapipe.tasks.vision.facedetector.FaceDetectorResult res = fd.detect(mpImg);
             android.graphics.RectF best = null;
-            float bestScore = 0f;
+            float bestArea = 0f;
             for (com.google.mediapipe.tasks.components.containers.Detection d : res.detections()) {
                 float s = 0f;
                 for (com.google.mediapipe.tasks.components.containers.Category c : d.categories()) {
                     s = Math.max(s, c.score());
                 }
-                if (s > bestScore) { bestScore = s; best = d.boundingBox(); }
+                if (s < 0.30f) continue;
+                android.graphics.RectF b = d.boundingBox();
+                float area = b.width() * b.height();
+                // Le PLUS GRAND visage gagne (tri par taille, pas par score).
+                if (area > bestArea) { bestArea = area; best = b; }
             }
             mpImg.close();
             fd.close();
