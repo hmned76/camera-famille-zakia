@@ -64,6 +64,7 @@ public class MotionRecorderService extends Service {
         volatile int futileCount = 0;
         volatile long futilePauseUntil = 0;
         volatile long lastPersonFrameAt = 0;
+        volatile long lastMotionAt = 0;
         volatile PersonTracker personTracker;
         volatile long lastReconnectAt = 0; // anti surchauffe : pas de reconnexion complète en boucle
         volatile long lastRecheckAt = 0;   // idem pour le watchdog interne
@@ -295,7 +296,11 @@ public class MotionRecorderService extends Service {
         LAST_FRAME_AT.put(stateKey(w.name), System.currentTimeMillis());
         // relais live pour le site : envoyer les images en continu (~3/s)
         RelayPusher.push(w.name, jpg, len);
-        updatePersonTracker(w, jpg, len);
+        long nowIa = System.currentTimeMillis();
+        if (shouldFeedIa(w, nowIa)) {
+            w.lastPersonFrameAt = nowIa;
+            updatePersonTracker(w, jpg, len);
+        }
         // (ré)enregistre le gestionnaire de commandes du site : le Live peut
         // l'avoir remplacé puis libéré en se fermant.
         if (w.siteHandler != null) SiteCommands.register(w.name, w.siteHandler);
@@ -332,6 +337,7 @@ public class MotionRecorderService extends Service {
         if (w.frames % 30 == 0) {
             Log.d(TAG, "« " + w.name + " » score mouvement=" + w.detector.getLastScore());
         }
+        if (motion) w.lastMotionAt = now;
 
         if (motion && !w.recording
                 && now - w.lastClipEnd > COOLDOWN_MS) {
@@ -353,6 +359,16 @@ public class MotionRecorderService extends Service {
                 saveAndUpload(w);
             }
         }
+    }
+
+    /** Faut-il nourrir l'IA maintenant ? Cadence rapide quand ça bouge
+     *  (suivi réactif), lente sinon (économie batterie/chaleur) : 1 analyse
+     *  toutes les 5 s suffit quand personne ne bouge. */
+    private boolean shouldFeedIa(Watch w, long now) {
+        if (store == null || !store.autoTrackEnabled()) return false;
+        boolean motionRecent = now - w.lastMotionAt < 3000;
+        long min = motionRecent ? 650 : 5000;
+        return now - w.lastPersonFrameAt >= min;
     }
 
     /** Traite une trame H264 : décode en YUV, détection mouvement, enregistrement. */
@@ -417,11 +433,9 @@ public class MotionRecorderService extends Service {
         }
 
         // Soumettre au détecteur IA avant la décimation partagée des compteurs
-        // H264/YUV : sinon le suivi dépend du hasard du modulo des callbacks.
-        // ~1 image/s par caméra (le détecteur re-throttle de son côté) : assez
-        // pour suivre une personne qui marche, sans surchauffer le téléphone.
-        if (store != null && store.autoTrackEnabled()
-                && now - w.lastPersonFrameAt >= 1000) {
+        // H264/YUV : cadence adaptative — rapide quand ça bouge (suivi réactif),
+        // ~1 analyse / 5 s sinon (économie batterie/chaleur).
+        if (shouldFeedIa(w, now)) {
             w.lastPersonFrameAt = now;
             try {
                 android.graphics.YuvImage img = new android.graphics.YuvImage(
@@ -452,6 +466,7 @@ public class MotionRecorderService extends Service {
         if (w.frames % 30 == 0) {
             Log.d(TAG, "« " + w.name + " » score mouvement=" + w.detector.getLastScore());
         }
+        if (motion) w.lastMotionAt = now;
 
         if (motion && !w.recording && now - w.lastClipEnd > COOLDOWN_MS) {
             w.recording = true;

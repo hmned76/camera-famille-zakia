@@ -23,8 +23,8 @@ android {
         applicationId "com.zakia.camera"
         minSdk 24
         targetSdk 34
-        versionCode 63
-        versionName "6.12.3"
+        versionCode 64
+        versionName "6.12.4"
         // The gateway handset (Moto G84) is arm64; omit unused x86 and
         // 32-bit MediaPipe runtimes to keep the downloadable APK smaller.
         ndk {
