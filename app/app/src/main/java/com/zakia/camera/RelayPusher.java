@@ -46,7 +46,15 @@ public final class RelayPusher {
     // Clé partagée avec web/config.local.php ($RELAY_KEY) — injectée au build
     private static final String KEY = "12cc9cfff7e3b8fe4ef849af07e6e477";
     /** Version de l'app, visible dans les journaux du serveur (diagnostic). */
-    public static final String APP_VER = "6.13";
+    public static final String APP_VER = "6.14";
+
+    /** URL de base du relais utilisée (publique ou LAN de secours). */
+    public static String publicBaseUrl() {
+        return activeBase != null && activeBase.startsWith("http") ? activeBase : BASE_PUBLIC;
+    }
+
+    /** Clé partagée du relais (accès protégé pour l'import de la photo). */
+    public static String relayKey() { return KEY; }
 
     private static final MediaType JPEG = MediaType.parse("image/jpeg");
     private static final MediaType AUDIO = MediaType.parse("application/octet-stream");

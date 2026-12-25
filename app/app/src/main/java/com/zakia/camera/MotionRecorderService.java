@@ -151,6 +151,15 @@ public class MotionRecorderService extends Service {
         }
         Log.i(TAG, "Surveillance de " + watches.size() + " caméra(s)");
 
+        // v6.14 : importer automatiquement la photo de maman déposée sur le
+        // relais (une tentative par démarrage du service, si aucune référence
+        // n'existe encore et que l'accord est donné).
+        if (!store.hasMotherReference() && store.motherConsent()) {
+            MotherPhotoImport.maybeImport(getApplicationContext(), store,
+                    (ok, msg) -> Log.i(TAG, "Import photo maman : "
+                            + (ok ? "SUCCÈS ✓ " : msg)));
+        }
+
         // Commandes du site (lampe, position, message vocal) : un gestionnaire
         // par caméra, avec la session vidéo courante.
         for (final Watch w : watches.values()) {

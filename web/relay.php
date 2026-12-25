@@ -159,6 +159,34 @@ if ($action === 'crash') {
     echo 'ok'; exit;
 }
 
+/* ---------------- PHOTO DE MAMAN (import à distance) --------------------- */
+/* La famille dépose la photo ici : POST relay.php?action=photo_put&key=...
+   L'app la télécharge (photo_get) au démarrage si aucune référence de visage
+   n'existe encore. L'image est gardée en RAM, remplacée à chaque envoi. */
+if ($action === 'photo_put') {
+    if (!live_key_ok($RELAY_KEY)) { http_response_code(403); echo 'forbidden'; exit; }
+    $body = file_get_contents('php://input');
+    if ($body === false || strlen($body) < 1000 || strlen($body) > 8000000) {
+        http_response_code(400); echo 'photo'; exit;
+    }
+    $f = $DIR . '/mother_photo.jpg';
+    $tmp = $f . '.' . getmypid() . '.tmp';
+    if (@file_put_contents($tmp, $body) !== strlen($body)) { @unlink($tmp); http_response_code(500); echo 'write'; exit; }
+    @rename($tmp, $f);
+    header('Content-Type: text/plain');
+    echo 'ok'; exit;
+}
+if ($action === 'photo_get') {
+    if (!live_key_ok($RELAY_KEY)) { http_response_code(403); echo 'forbidden'; exit; }
+    $f = $DIR . '/mother_photo.jpg';
+    if (!is_file($f) || filesize($f) < 1000) { http_response_code(404); echo 'absent'; exit; }
+    header('Content-Type: image/jpeg');
+    header('Cache-Control: no-store');
+    header('Content-Length: ' . filesize($f));
+    readfile($f);
+    exit;
+}
+
 /* ------------------------------- PUSH ---------------------------------- */
 if ($action === 'push') {
     $key = (string)($_GET['key'] ?? '');
