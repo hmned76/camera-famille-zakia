@@ -132,9 +132,9 @@ public final class PersonTracker implements AutoCloseable {
         return ObjectDetector.createFromOptions(context.getApplicationContext(), options);
     }
 
-    /** Petit détecteur de visage (BlazeFace, ~225 Ko) : la caméra vise le
-     *  visage quand il est visible, sinon le haut du corps. Mode IMAGE,
-     *  exécuté à la demande sur la même image que la personne détectée. */
+    /** Détecteur de visage : modèle GRANDE PORTEE (~5 m) pour voir les visages
+     *  depuis une caméra de pièce ; repli courte portée si le modèle manque.
+     *  Mode IMAGE, exécuté à la demande sur la même image que la personne. */
     private FaceDetector createFaceDetector(Context context) {
         BaseOptions base = BaseOptions.builder()
                 .setModelAssetPath("face_detector.tflite")
@@ -225,6 +225,7 @@ public final class PersonTracker implements AutoCloseable {
         float personScore;
         RectF faceBox;      // null si aucun visage visible
         float faceScore;
+        boolean faceEstimated; // zone de tête estimée (pas un vrai visage détecté)
         float[] embedding;  // null si MobileFaceNet indisponible
         float cosine;       // similarité avec la référence (si ref et visage)
         float area;
@@ -260,6 +261,20 @@ public final class PersonTracker implements AutoCloseable {
                 // Filtres de vraisemblance : une boîte quasi pleine d'écran ou
                 // microscopique est presque toujours un faux positif.
                 if (c.area > 0.85f || c.area < 0.01f) continue;
+                // Zone de TÊTE estimée : si BlazeFace ne détecte pas le visage
+                // (trop loin, de profil), on utilise le haut de la boîte
+                // personne (tête) pour la visée et l'empreinte. Sans cela,
+                // l'enregistrement et la reconnaissance échouaient à 3 m.
+                if (c.faceBox == null) {
+                    float headW = c.personBox.width() * 0.55f;
+                    float headH = c.personBox.height() * 0.26f;
+                    float headCx = c.personBox.centerX();
+                    c.faceBox = new RectF(headCx - headW / 2f,
+                            c.personBox.top - headH * 0.06f,
+                            headCx + headW / 2f,
+                            c.personBox.top + headH);
+                    c.faceEstimated = true;
+                }
                 candidates.add(c);
             }
 
@@ -355,7 +370,9 @@ public final class PersonTracker implements AutoCloseable {
                     if (chosen == null || c.personScore > chosen.personScore) chosen = c;
                 }
                 if (chosen != null) {
-                    via = chosen.faceBox != null ? "visage" : "haut du corps";
+                    via = chosen.faceBox != null
+                            ? (chosen.faceEstimated ? "tête estimée" : "visage")
+                            : "haut du corps";
                 }
             }
 
@@ -383,8 +400,10 @@ public final class PersonTracker implements AutoCloseable {
             if (chosen != null && listener != null) {
                 float cx, cy;
                 if (chosen.faceBox != null) {
+                    // Visée au milieu-haut de la zone visage/tête estimée.
+                    float aimFaceY = chosen.faceBox.top + chosen.faceBox.height() * 0.45f;
                     cx = Math.max(0f, Math.min(1f, chosen.faceBox.centerX() / imgW));
-                    cy = Math.max(0f, Math.min(1f, chosen.faceBox.centerY() / imgH));
+                    cy = Math.max(0f, Math.min(1f, aimFaceY / imgH));
                 } else {
                     float aimY = chosen.personBox.top + 0.30f * chosen.personBox.height();
                     cx = Math.max(0f, Math.min(1f, chosen.personBox.centerX() / imgW));
