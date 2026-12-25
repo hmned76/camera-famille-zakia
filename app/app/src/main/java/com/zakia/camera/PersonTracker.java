@@ -54,7 +54,7 @@ public final class PersonTracker implements AutoCloseable {
     private static volatile long lastMotherSeenGlobal = 0;
 
     public interface Listener {
-        void onPerson(float centerX, float centerY, float score, float area);
+        void onPerson(float centerX, float centerY, float score, float area, boolean motherMatched);
     }
 
     private final ObjectDetector detector;
@@ -414,7 +414,10 @@ public final class PersonTracker implements AutoCloseable {
                         + String.format(java.util.Locale.US, "%.2f", chosen.personScore)
                         + " visée=(" + String.format(java.util.Locale.US, "%.2f,%.2f", cx, cy) + ")"
                         + " [" + via + "]");
-                listener.onPerson(cx, cy, chosen.personScore, chosen.area);
+                // mamanMatched : le visage correspond à la référence → le suivi
+                // est confirmé d'office (pas besoin de la double détection).
+                boolean mamanMatched = via != null && via.startsWith("maman ✓");
+                listener.onPerson(cx, cy, chosen.personScore, chosen.area, mamanMatched);
             } else if (candidates.isEmpty() && resultCount.incrementAndGet() % 8 == 0) {
                 Log.d(TAG, "Pas de personne confirmée; catégories="
                         + (labels.length() == 0 ? "(aucune boîte)" : labels));

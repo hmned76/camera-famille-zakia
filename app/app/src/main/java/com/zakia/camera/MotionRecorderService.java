@@ -545,7 +545,7 @@ public class MotionRecorderService extends Service {
                 if (w.personTracker == null) {
                     try {
                         w.personTracker = new PersonTracker(getApplicationContext(), w.name,
-                                (x, y, score, area) -> steerToPerson(w, x, y, score, area));
+                                (x, y, score, area, motherMatched) -> steerToPerson(w, x, y, score, area, motherMatched));
                         Log.i(TAG, "Détecteur IA de personnes prêt pour « " + w.name + " »");
                     } catch (Throwable t) {
                         Log.e(TAG, "Initialisation du détecteur IA impossible « " + w.name + " »", t);
@@ -571,12 +571,18 @@ public class MotionRecorderService extends Service {
      * suivi d'une personne en marche). Puis impulsion PTZ courte + STOP, au
      * plus toutes les 1,4 s, avec zone morte pour éviter l'oscillation.
      */
-    private void steerToPerson(Watch w, float x, float y, float score, float area) {
+    private void steerToPerson(Watch w, float x, float y, float score, float area, boolean motherMatched) {
         if (!running || store == null || !store.autoTrackEnabled()
                 || !isPtzTestCamera(w)
                 || w.streamSit < 0 || !CameraStore.isP2pUid(w.uid)) return;
         long now = System.currentTimeMillis();
-        if (now - w.lastPersonSeenAt > 3000) {
+        if (motherMatched) {
+            // Le visage correspond à la référence de maman : confirmation
+            // immédiate (une reconnaissance est plus fiable qu'une double
+            // détection, et la cadence adaptative peut être de 5 s quand
+            // elle ne bouge pas — la double détection n'arriverait jamais).
+            w.personConfirmations = 2;
+        } else if (now - w.lastPersonSeenAt > 3000) {
             w.personConfirmations = 1;
         } else {
             w.personConfirmations++;

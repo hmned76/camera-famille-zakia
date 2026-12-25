@@ -78,6 +78,19 @@ public class ZakiaApp extends Application {
         instance = this;
         // Dernier filet : garder la trace de tout crash natif/SDK pour diagnostic.
         CrashReporter.install(this);
+        // v6.15 : sur un appareil neuf, remplir automatiquement les identifiants
+        // Nextcloud par défaut (compilés dans l'APK) — sinon l'écran Lecture →
+        // Serveur affichait « Identifiants absents » tant que l'utilisateur
+        // n'avait pas appuyé sur « Enregistrer » dans Réglages.
+        try {
+            CameraStore store = new CameraStore(this);
+            if ((store.ncUser().isEmpty() || store.ncPass().isEmpty())
+                    && !BuildConfig.NC_DEFAULT_USER.isEmpty()
+                    && !BuildConfig.NC_DEFAULT_PASS.isEmpty()) {
+                store.setNextcloud(store.ncUrl().isEmpty() ? WebDavClient.REMOTE_URL : store.ncUrl(),
+                        BuildConfig.NC_DEFAULT_USER, BuildConfig.NC_DEFAULT_PASS);
+            }
+        } catch (Throwable ignored) { }
         registerActivityLifecycleCallbacks(new ActivityLifecycleCallbacks() {
             @Override public void onActivityCreated(Activity a, Bundle b) { }
             @Override public void onActivityStarted(Activity a) { AppLock.onActivityStarted(); }
