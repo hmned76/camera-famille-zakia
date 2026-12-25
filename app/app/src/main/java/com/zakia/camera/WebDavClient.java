@@ -159,8 +159,12 @@ public class WebDavClient {
                     }
                     ResponseBody rb = resp.body();
                     byte[] all = rb != null ? rb.bytes() : new byte[0];
-                    Document doc = javax.xml.parsers.DocumentBuilderFactory.newInstance()
-                            .newDocumentBuilder().parse(new java.io.ByteArrayInputStream(all));
+                    // Le parseur DOIT être namespace-aware : sinon les éléments
+                    // <d:response> sont introuvables (listage = 0 élément).
+                    javax.xml.parsers.DocumentBuilderFactory dbf =
+                            javax.xml.parsers.DocumentBuilderFactory.newInstance();
+                    dbf.setNamespaceAware(true);
+                    Document doc = dbf.newDocumentBuilder().parse(new java.io.ByteArrayInputStream(all));
                     NodeList responses = doc.getElementsByTagNameNS("DAV:", "response");
                     List<Entry> out = new ArrayList<>();
                     for (int i = 0; i < responses.getLength(); i++) {
