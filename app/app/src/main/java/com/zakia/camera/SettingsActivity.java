@@ -5,8 +5,11 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.os.Bundle;
 import android.widget.EditText;
+import android.widget.ImageView;
 import android.widget.TextView;
 import android.widget.Toast;
+
+import java.io.File;
 import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.app.ActivityCompat;
@@ -192,9 +195,28 @@ public class SettingsActivity extends AppCompatActivity {
         // v6.17 : gérer (renommer/supprimer) les personnes connues.
         android.widget.Button btnManagePeople = findViewById(R.id.btn_manage_people);
         btnManagePeople.setOnClickListener(v -> {
+            // v6.17.1 : des visages capturés par l'IA attendent l'identification.
+            File dir = new File(getExternalFilesDir(null), "pending-faces");
+            File[] pending = dir.listFiles((d, n) -> n.endsWith(".jpg"));
+            if (pending != null && pending.length > 0) {
+                java.util.Arrays.sort(pending, (a, b) -> Long.compare(b.lastModified(), a.lastModified()));
+                String[] items = new String[pending.length];
+                java.text.SimpleDateFormat fmt = new java.text.SimpleDateFormat("HH:mm", java.util.Locale.FRANCE);
+                for (int i = 0; i < pending.length; i++) {
+                    items[i] = "👤 Visage capté à "
+                            + fmt.format(new java.util.Date(pending[i].lastModified()))
+                            + " — appuie pour identifier";
+                }
+                new android.app.AlertDialog.Builder(this)
+                        .setTitle("Visages en attente d'identification (" + pending.length + ")")
+                        .setItems(items, (dg, which) -> identifyPendingFace(pending[which]))
+                        .setNeutralButton("Fermer", null)
+                        .show();
+                return;
+            }
             java.util.List<String> names = store.knownPeopleNames();
             if (names.isEmpty()) {
-                toast("Aucune personne enregistrée — ajoute d’abord une photo.");
+                toast("Aucun visage en attente et aucune personne enregistrée — ajoute d’abord une photo.");
                 return;
             }
             String[] arr = names.toArray(new String[0]);
@@ -347,6 +369,58 @@ public class SettingsActivity extends AppCompatActivity {
                 toast("Surveillance de mouvement désactivée");
             }
         });
+    }
+
+    /** v6.17.1 — identifie un visage capturé : photo + nom → personne connue. */
+    private void identifyPendingFace(File jpg) {
+        try {
+            android.graphics.Bitmap face = android.graphics.BitmapFactory.decodeFile(jpg.getAbsolutePath());
+            if (face == null) { toast("Visage illisible — ignoré"); jpg.delete(); return; }
+            ImageView iv = new android.widget.ImageView(this);
+            iv.setImageBitmap(face);
+            iv.setAdjustViewBounds(true);
+            iv.setPadding(8, 0, 8, 8);
+            android.widget.EditText et = new android.widget.EditText(this);
+            et.setHint("nom (ex : Ayoub Mned mon fils)");
+            android.widget.LinearLayout box = new android.widget.LinearLayout(this);
+            box.setOrientation(android.widget.LinearLayout.VERTICAL);
+            box.setPadding(24, 8, 24, 0);
+            box.addView(iv);
+            box.addView(et);
+            new android.app.AlertDialog.Builder(this)
+                    .setTitle("Qui est cette personne ?")
+                    .setView(box)
+                    .setPositiveButton("✅ Enregistrer comme connu", (d, w) -> {
+                        String nom = et.getText().toString().trim();
+                        if (nom.isEmpty()) { toast("Nom requis — le visage reste en attente"); return; }
+                        try {
+                            FaceEmbedding emb = new FaceEmbedding(getApplicationContext());
+                            float[] vec;
+                            try {
+                                vec = emb.embed(face, new android.graphics.RectF(
+                                        0, 0, face.getWidth(), face.getHeight()));
+                            } finally {
+                                emb.close();
+                            }
+                            if (vec == null) { toast("Empreinte impossible — réessaie"); return; }
+                            store.addKnownPerson(nom, vec);
+                            jpg.delete();
+                            face.recycle();
+                            refreshMotherUi.run();
+                            toast("✅ « " + nom + " » reconnu désormais par l’IA");
+                        } catch (Throwable t) {
+                            toast("Erreur : " + t);
+                        }
+                    })
+                    .setNeutralButton("🗑 Ignorer", (d, w) -> {
+                        jpg.delete();
+                        face.recycle();
+                        toast("Ignoré ✓");
+                    })
+                    .show();
+        } catch (Throwable t) {
+            toast("Erreur : " + t);
+        }
     }
 
     @Override

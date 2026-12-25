@@ -386,7 +386,7 @@ public final class PersonTracker implements AutoCloseable {
                     logThrottled(String.format(java.util.Locale.US,
                             "Personne inconnue détectée (cos max famille=%.2f) → alerte",
                             unknownHere.cosine), 30000);
-                    fireUnknownAlert(nowMs);
+                    fireUnknownAlert(nowMs, unknownHere);
                 } else {
                     logThrottled("Visage de maman non visible → suivi en pause", 6000);
                 }
@@ -476,13 +476,58 @@ public final class PersonTracker implements AutoCloseable {
         return best;
     }
 
-    private void fireUnknownAlert(long nowMs) {
+    private void fireUnknownAlert(long nowMs, Candidate unknownHere) {
         if (!store.unknownAlertEnabled()) return;
         if (nowMs - lastUnknownAlertGlobal < 10 * 60 * 1000L) return; // max 1 / 10 min
         lastUnknownAlertGlobal = nowMs;
         Log.i(TAG, "Alerte personne inconnue (caméra " + cameraLabel + ")");
         WakeAlerter.notifyUnknown(appContext, cameraLabel);
         WakeAlerter.pushUnknown(store.ntfyUrl(), cameraLabel);
+        // v6.17.1 — LE GÉNIE : capturer le visage de l'inconnu pour que la
+        // famille l'identifie plus tard (Réglages → Gérer → nom).
+        savePendingFace(unknownHere);
+    }
+
+    /** Capture le visage de l'inconnu dans « pending-faces » (max 10 gardés). */
+    private void savePendingFace(Candidate c) {
+        try {
+            if (c.faceBox == null || currentFrame == null || currentFrame.isRecycled()) return;
+            RectF crop = new RectF(c.faceBox);
+            crop.inset(-crop.width() * 0.15f, -crop.height() * 0.15f);
+            int l = Math.max(0, (int) crop.left);
+            int t = Math.max(0, (int) crop.top);
+            int r = Math.min(currentFrame.getWidth(), (int) Math.ceil(crop.right));
+            int b = Math.min(currentFrame.getHeight(), (int) Math.ceil(crop.bottom));
+            int w = r - l, h = b - t;
+            if (w < 30 || h < 30) return;
+            Bitmap face = Bitmap.createBitmap(currentFrame, l, t, w, h);
+            int maxSide = 160;
+            if (face.getWidth() > maxSide || face.getHeight() > maxSide) {
+                float sc = Math.min(maxSide / (float) face.getWidth(),
+                        maxSide / (float) face.getHeight());
+                Bitmap small = Bitmap.createScaledBitmap(face,
+                        Math.round(face.getWidth() * sc),
+                        Math.round(face.getHeight() * sc), true);
+                face.recycle();
+                face = small;
+            }
+            File dir = new File(appContext.getExternalFilesDir(null), "pending-faces");
+            if (!dir.exists()) dir.mkdirs();
+            File out = new File(dir, "visage-" + System.currentTimeMillis() + ".jpg");
+            try (java.io.FileOutputStream fos = new java.io.FileOutputStream(out)) {
+                face.compress(Bitmap.CompressFormat.JPEG, 80, fos);
+            }
+            face.recycle();
+            File[] files = dir.listFiles();
+            if (files != null && files.length > 10) {
+                java.util.Arrays.sort(files,
+                        (a, b2) -> Long.compare(a.lastModified(), b2.lastModified()));
+                for (int i = 0; i < files.length - 10; i++) files[i].delete();
+            }
+            Log.i(TAG, "Visage inconnu capturé pour identification : " + out.getName());
+        } catch (Throwable t) {
+            Log.w(TAG, "Capture du visage impossible : " + t);
+        }
     }
 
     private static volatile long lastUnknownAlertGlobal = 0;

@@ -135,7 +135,8 @@ final class WakeAlerter {
             }
             String heure = heure();
             String body = "Une personne inconnue est visible\nCaméra : "
-                    + cameraName + "\nHeure : " + heure;
+                    + cameraName + "\nHeure : " + heure
+                    + "\n(son visage est capturé — identifie-le dans Réglages → 📝 Gérer)";
             Request req = new Request.Builder()
                     .url(base)
                     .addHeader("Title", "Personne inconnue detectee")
