@@ -312,6 +312,7 @@ if ($authed) {
             </a>
           </div>
           <?php if ($nc_open): ?>
+          <a class="tag" href="play.php?cam=<?= rawurlencode($f) ?>">🎬 Clips</a>
           <a class="tag" href="<?= htmlspecialchars($nc_open . rawurlencode($f)) ?>" target="_blank">Dossier</a>
           <?php endif; ?>
         </div>
