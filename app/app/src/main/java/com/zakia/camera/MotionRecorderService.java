@@ -625,10 +625,10 @@ public class MotionRecorderService extends Service {
             direction = vertDir;
             err = vertErr;
         } else {
-            // Horizontal INVERSÉ (demande du 25/12 : la caméra partait du
-            // mauvais côté — gauche↔droite) : 2=droite, 3=gauche dans le SDK,
-            // on choisit donc le côté opposé à celui de la personne.
-            direction = dx > 0 ? 3 : 2;
+            // Horizontal : sens NORMAL confirmé (25/12) — l'« inversion » ressentie
+            // venait de l'image miroir du flux, pas des commandes. La caméra
+            // tourne bien VERS la personne : personne à gauche → 3 (gauche).
+            direction = dx > 0 ? 2 : 3;
             err = Math.abs(dx);
         }
 

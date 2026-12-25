@@ -116,6 +116,7 @@ $mode = (($_GET['mode'] ?? '') === 'stream') ? 'stream' : 'still';
     <img id="live"
          src="<?= $mode === 'stream' ? 'relay.php?action=stream' : 'relay.php?action=still' ?>&cam=<?= rawurlencode($cam) ?>&t=<?= time() ?>"
          alt="Direct <?= htmlspecialchars($cam) ?>"
+         style="transform: scaleX(-1)<?= $mode === 'stream' ? '' : ''; ?>"
          <?= $mode === 'stream' ? 'onerror="scheduleReload()"' : '' ?>>
   </div>
 
@@ -379,7 +380,7 @@ function applyRotation() {
   const frame = img.parentElement;
   if (!frame) return;
   if (rotDeg % 180 === 0) {
-    img.style.transform = rotDeg === 180 ? 'rotate(180deg)' : '';
+    img.style.transform = rotDeg === 180 ? 'scaleX(-1) rotate(180deg)' : 'scaleX(-1)';
   } else {
     img.style.width = '100%';
     img.style.height = 'auto';
@@ -387,7 +388,7 @@ function applyRotation() {
     const ch = img.clientHeight || frame.clientHeight;
     // 90°/270° : on échange largeur et hauteur pour que l'image tienne dans le cadre
     const scale = Math.min(cw / ch, ch / cw) || 1;
-    img.style.transform = 'rotate(' + rotDeg + 'deg) scale(' + scale.toFixed(4) + ')';
+    img.style.transform = 'scaleX(-1) rotate(' + rotDeg + 'deg) scale(' + scale.toFixed(4) + ')';
   }
   const b = document.getElementById('btnRotate');
   if (b) b.textContent = '🔄 Rotation ' + rotDeg + '°';

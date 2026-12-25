@@ -505,19 +505,17 @@ public class LiveActivity extends AppCompatActivity {
     private void showRotated(android.graphics.Bitmap bmp) {
         if (bmp == null) return;
         ImageView iv = findViewById(R.id.iv_mjpg);
-        if (rotateValue == 0) {
-            iv.setImageBitmap(bmp);
-            applyTransform();
-            return;
-        }
+        // L'image du flux est en miroir (demande du 25/12) : on retourne
+        // horizontalement l'image affichée pour retrouver la vraie gauche/droite.
         android.graphics.Matrix m = new android.graphics.Matrix();
-        m.postRotate(rotateValue);
+        m.preScale(-1f, 1f); // miroir horizontal
+        if (rotateValue != 0) m.postRotate(rotateValue);
         try {
-            android.graphics.Bitmap rotated = android.graphics.Bitmap
+            android.graphics.Bitmap transformed = android.graphics.Bitmap
                     .createBitmap(bmp, 0, 0, bmp.getWidth(), bmp.getHeight(), m, true);
-            iv.setImageBitmap(rotated);
+            iv.setImageBitmap(transformed);
         } catch (Throwable t) {
-            iv.setImageBitmap(bmp); // secours : image sans rotation
+            iv.setImageBitmap(bmp); // secours : image sans transformation
         }
         applyTransform();
     }
