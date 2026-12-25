@@ -187,6 +187,46 @@ if ($action === 'photo_get') {
     exit;
 }
 
+/* ------------- LIVE RELAYÉ POUR LES OBSERVATEURS (clé) ------------------- */
+/* Les téléphones « observateurs » (passerelle désactivée) affichent le direct
+   SANS ouvrir un 2ᵉ flux vers la caméra : ils tirent la dernière image poussée
+   (still_key) et signalent leur présence (watch_key) pour que la passerelle
+   pousse à cadence rapide. Les commandes PTZ passent par cmd_key → passerelle. */
+if ($action === 'watch_key') {
+    if (!live_key_ok($RELAY_KEY)) { http_response_code(403); echo 'forbidden'; exit; }
+    if ($cam !== '') { live_touch($DIR, $cam); echo 'ok'; }
+    exit;
+}
+if ($action === 'still_key') {
+    if (!live_key_ok($RELAY_KEY)) { http_response_code(403); echo 'forbidden'; exit; }
+    if ($cam === '') live_svg('Caméra inconnue');
+    live_touch($DIR, $cam);
+    $age = live_age($DIR, $cam);
+    live_request_reconnect($DIR, $cam, $age);
+    $f = live_jpg($DIR, $cam);
+    if (is_file($f) && filesize($f) > 200) {
+        header('Content-Type: image/jpeg');
+        header('Cache-Control: no-store, no-cache, must-revalidate');
+        header('X-Zakia-Age: ' . (int)$age);
+        header('Content-Length: ' . filesize($f));
+        readfile($f);
+        exit;
+    }
+    live_svg('En attente du direct…');
+}
+if ($action === 'cmd_key') {
+    if (!live_key_ok($RELAY_KEY)) { http_response_code(403); echo 'forbidden'; exit; }
+    if ($cam === '') { http_response_code(400); echo 'cam'; exit; }
+    $c = trim((string)($_GET['cmd'] ?? ''));
+    if (!preg_match('/^(ptz:\d{1,3}:\d{1,3}:\d{1,3}|lamp:[01]|ir:[01]|speaker:[01]|center|reconnect)$/', $c)) {
+        http_response_code(400); echo 'bad'; exit;
+    }
+    live_touch($DIR, $cam);
+    live_enqueue($DIR, $cam, $c);
+    header('Content-Type: text/plain');
+    echo 'ok'; exit;
+}
+
 /* ------------------------------- PUSH ---------------------------------- */
 if ($action === 'push') {
     $key = (string)($_GET['key'] ?? '');

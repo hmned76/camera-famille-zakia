@@ -343,19 +343,15 @@ public class MainActivity extends AppCompatActivity {
             boolean ptzd = u.equals("PTZD156189HOKOU") || u.equals("PTZD157159LZYDD")
                     || u.equals("PTZD140081SPMEP");
             if (!ptzd) { store.remove(c.uid); continue; }
-            // Alignement avec le dossier Nextcloud « salle  TV » (2 espaces)
-            if ("PTZD157159LZYDD".equals(u) && c.name != null
-                    && "salle TV".equalsIgnoreCase(c.name.trim())) {
-                store.rename(c.uid, "salle  TV");
-            }
         }
-        // v5.0 : ajoute les caméras manquantes MÊME si l'app avait déjà une
-        // liste (sinon la 3ᵉ restait invisible après une mise à jour).
+        // v6.14.5 : noms PAR DÉFAUT conformes à la réalité physique (prouvé par
+        // les images : PTZD157159LZYDD voit le frigo = cuisine ; PTZD156189HOKOU
+        // voit le canapé = salle TV). L'ancien code inversait les deux.
         com.zakia.camera.CameraStore.Cam existing;
         existing = store.findByUid("PTZD156189HOKOU");
-        store.add("PTZD156189HOKOU", existing == null ? "cuisine" : existing.name);
+        store.add("PTZD156189HOKOU", existing == null ? "salle TV" : existing.name);
         existing = store.findByUid("PTZD157159LZYDD");
-        store.add("PTZD157159LZYDD", existing == null ? "salle  TV" : existing.name);
+        store.add("PTZD157159LZYDD", existing == null ? "cuisine" : existing.name);
         existing = store.findByUid("PTZD140081SPMEP");
         store.add("PTZD140081SPMEP", existing == null ? "salon" : existing.name);
     }
@@ -430,9 +426,18 @@ public class MainActivity extends AppCompatActivity {
             } else {
                 h.thumb.setImageDrawable(null);
             }
-            h.itemView.setOnClickListener(v ->
-                    startActivity(new android.content.Intent(MainActivity.this, LiveActivity.class)
-                            .putExtra("uid", c.uid).putExtra("name", c.name)));
+            h.itemView.setOnClickListener(v -> {
+                // v6.16 : la PASSERELLE ne peut pas ouvrir le Live — elle fournit
+                // elle-même le direct ; un 2ᵉ flux ferait conflit (caméras rouges).
+                if (store.gatewayEnabled()) {
+                    Toast.makeText(MainActivity.this,
+                            "⚠️ La passerelle fournit le direct — ouvre le Live depuis ton téléphone ou le site.",
+                            Toast.LENGTH_LONG).show();
+                    return;
+                }
+                startActivity(new android.content.Intent(MainActivity.this, LiveActivity.class)
+                        .putExtra("uid", c.uid).putExtra("name", c.name));
+            });
             h.rename.setOnClickListener(v -> showRenameDialog(c));
             h.delete.setOnClickListener(v -> confirmDelete(c));
             h.playback.setOnClickListener(v ->

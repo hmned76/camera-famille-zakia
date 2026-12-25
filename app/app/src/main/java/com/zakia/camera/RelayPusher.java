@@ -46,7 +46,7 @@ public final class RelayPusher {
     // Clé partagée avec web/config.local.php ($RELAY_KEY) — injectée au build
     private static final String KEY = "12cc9cfff7e3b8fe4ef849af07e6e477";
     /** Version de l'app, visible dans les journaux du serveur (diagnostic). */
-    public static final String APP_VER = "6.15.1";
+    public static final String APP_VER = "6.16";
 
     /** URL de base du relais utilisée (publique ou LAN de secours). */
     public static String publicBaseUrl() {
@@ -364,6 +364,16 @@ public final class RelayPusher {
             }
         });
     }
+
+    /** Client HTTP partagé pour les observateurs (images relayées + commandes). */
+    public static OkHttpClient sharedClient() {
+        return OBSERVER_CLIENT;
+    }
+
+    private static final OkHttpClient OBSERVER_CLIENT = new OkHttpClient.Builder()
+            .connectTimeout(5, TimeUnit.SECONDS)
+            .readTimeout(10, TimeUnit.SECONDS)
+            .build();
 
     /* --------------------------- Commandes site --------------------------- */
 

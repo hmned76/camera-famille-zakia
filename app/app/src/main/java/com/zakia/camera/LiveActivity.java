@@ -12,6 +12,8 @@ import android.view.View;
 import android.widget.Button;
 import android.widget.ImageView;
 import android.widget.TextView;
+
+import okhttp3.Request;
 import android.widget.Toast;
 
 import androidx.annotation.NonNull;
@@ -191,13 +193,15 @@ public class LiveActivity extends AppCompatActivity {
         Button lampBtn = (Button) findViewById(R.id.btn_lamp);
         lampBtn.setOnClickListener(v -> {
             lampOn = !lampOn;
-            cmdLamp(lampOn);
+            if (relayMode) relayCmd("lamp:" + (lampOn ? 1 : 0));
+            else cmdLamp(lampOn);
             lampBtn.setPressed(lampOn);
             toast(lampOn ? "💡 Lampe allumée" : "💡 Lampe éteinte");
         });
         lampBtn.setOnLongClickListener(v -> {
             irOn = !irOn;
-            cmdIrCut(irOn);
+            if (relayMode) relayCmd("ir:" + (irOn ? 1 : 0));
+            else cmdIrCut(irOn);
             toast(irOn ? "🌙 Vision nuit (IR) activée" : "☀️ Vision nuit (IR) désactivée");
             return true;
         });
@@ -206,6 +210,11 @@ public class LiveActivity extends AppCompatActivity {
         //      (commande (0,10,10) = CENTER d'YSxLite) ----
         findViewById(R.id.btn_center).setOnClickListener(v -> {
             CrashReporter.mark("Live: recentrage PTZ");
+            if (relayMode) {
+                relayCmd("center");
+                toast("🎯 Recentrage envoyé via la passerelle");
+                return;
+            }
             cmdPtzSet(0, 10, 10);   // variante valeur 10 (vitesse ?)
             cmdPtzSet(0, 10, 0);    // variante valeur 0
             cmdPtzSet(0, 0, 0);     // variante « home » utilisée par certains modèles
@@ -245,12 +254,12 @@ public class LiveActivity extends AppCompatActivity {
         btn.setOnTouchListener((v, event) -> {
             switch (event.getAction()) {
                 case MotionEvent.ACTION_DOWN:
-                    cmdPtzSet(0, direction, 0);
+                    sendPtzDir(direction);
                     if (repeater[0] != null) h.removeCallbacks(repeater[0]);
                     repeater[0] = new Runnable() {
                         @Override public void run() {
                             if (!v.isPressed()) return;
-                            cmdPtzSet(0, direction, 0);
+                            sendPtzDir(direction);
                             h.postDelayed(this, 500);
                         }
                     };
@@ -260,7 +269,7 @@ public class LiveActivity extends AppCompatActivity {
                 case MotionEvent.ACTION_UP:
                 case MotionEvent.ACTION_CANCEL:
                     if (repeater[0] != null) { h.removeCallbacks(repeater[0]); repeater[0] = null; }
-                    cmdPtzSet(0, 12, 0); // STOP
+                    sendPtzDir(12); // STOP
                     v.setPressed(false);
                     return true;
             }
@@ -557,7 +566,92 @@ public class LiveActivity extends AppCompatActivity {
         }
     }
 
+    /* ================== MODE OBSERVATEUR (direct relayé) ================== */
+
+    private boolean relayMode = false;
+    private boolean relayBusy = false;
+    private final android.os.Handler relayHandler = new android.os.Handler(Looper.getMainLooper());
+    private Runnable relayPoll;
+
+    private void startRelayMode() {
+        relayMode = true;
+        connected = true;
+        videoStarted = false; // pas de flux SDK
+        status("Mode observateur — direct via la passerelle…");
+        // Les commandes spécifiques au SDK n'ont pas de sens ici.
+        findViewById(R.id.btn_speaker).setVisibility(View.GONE);
+        findViewById(R.id.btn_mic).setVisibility(View.GONE);
+        findViewById(R.id.btn_quality).setVisibility(View.GONE);
+        findViewById(R.id.btn_lamp).setVisibility(View.GONE);
+        // Le direct relayé : ~2 images/s depuis la passerelle.
+        relayPoll = new Runnable() {
+            @Override public void run() {
+                if (isFinishing() || isDestroyed()) return;
+                if (!relayBusy) fetchRelayFrame();
+                relayHandler.postDelayed(this, 400);
+            }
+        };
+        relayHandler.post(relayPoll);
+    }
+
+    private void fetchRelayFrame() {
+        relayBusy = true;
+        String url = RelayPusher.publicBaseUrl() + "?action=still_key&key=" + RelayPusher.relayKey()
+                + "&cam=" + android.net.Uri.encode(name == null ? uid : name);
+        Request r = new Request.Builder().url(url).build();
+        RelayPusher.sharedClient().newCall(r).enqueue(new okhttp3.Callback() {
+            @Override public void onFailure(okhttp3.Call call, java.io.IOException e) {
+                runOnUiThread(() -> status("En attente du direct de la passerelle…"));
+                relayBusy = false;
+            }
+            @Override public void onResponse(okhttp3.Call call, okhttp3.Response resp) {
+                try {
+                    okio.BufferedSource src = resp.body() != null ? resp.body().source() : null;
+                    if (!resp.isSuccessful() || src == null) { relayBusy = false; return; }
+                    byte[] jpg = src.readByteArray();
+                    if (jpg.length > 200) {
+                        android.graphics.Bitmap bmp = android.graphics.BitmapFactory.decodeByteArray(jpg, 0, jpg.length);
+                        if (bmp != null) runOnUiThread(() -> showRotated(bmp));
+                    }
+                } catch (Throwable ignored) { } finally {
+                    resp.close();
+                    relayBusy = false;
+                }
+            }
+        });
+    }
+
+    /** Commande PTZ/position via le relais (exécutée par la passerelle). */
+    private void relayCmd(String cmd) {
+        try {
+            String url = RelayPusher.publicBaseUrl() + "?action=cmd_key&key=" + RelayPusher.relayKey()
+                    + "&cam=" + android.net.Uri.encode(name == null ? uid : name)
+                    + "&cmd=" + android.net.Uri.encode(cmd);
+            Request r = new Request.Builder().url(url).build();
+            RelayPusher.sharedClient().newCall(r).enqueue(new okhttp3.Callback() {
+                @Override public void onFailure(okhttp3.Call call, java.io.IOException e) { }
+                @Override public void onResponse(okhttp3.Call call, okhttp3.Response resp) { resp.close(); }
+            });
+        } catch (Throwable ignored) { }
+    }
+
+    /** Flèche PTZ : direct (passerelle) ou via le relais (observateur). */
+    private void sendPtzDir(int direction) {
+        if (relayMode) relayCmd("ptz:0:" + direction + ":0");
+        else cmdPtzSet(0, direction, 0);
+    }
+
+    /* ==================================================================== */
+
     private void connectAndStartVideo() {
+        // v6.16 : MODE OBSERVATEUR — si la passerelle est désactivée sur CET
+        // appareil, on n'ouvre PAS de flux direct (conflit avec la passerelle) :
+        // le direct vient des images relayées par la passerelle, et les
+        // commandes PTZ passent par le relais.
+        if (store != null && !store.gatewayEnabled()) {
+            startRelayMode();
+            return;
+        }
         if (!ZakiaApp.isSdkReady()) {
             ui.postDelayed(this::connectAndStartVideo, 3000);
             return;
@@ -779,6 +873,7 @@ public class LiveActivity extends AppCompatActivity {
         SiteCommands.unregister(name, siteCmdHandler);
         TalkPlayer.stop();
         CameraAudio.stop(); // ne jamais laisser le son de la caméra en arrière-plan
+        if (relayPoll != null) relayHandler.removeCallbacks(relayPoll);
         if (savedMediaVolume >= 0) {
             try {
                 AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
