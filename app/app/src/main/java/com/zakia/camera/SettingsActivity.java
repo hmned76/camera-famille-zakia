@@ -97,6 +97,9 @@ public class SettingsActivity extends AppCompatActivity {
                 findViewById(R.id.chk_mother_consent);
         android.widget.Button btnEnrollMother = findViewById(R.id.btn_enroll_mother);
         android.widget.TextView tvMotherStatus = findViewById(R.id.tv_mother_status);
+        android.widget.TextView tvPeopleStatus = findViewById(R.id.tv_people_status);
+        android.widget.Button btnAddPerson = findViewById(R.id.btn_add_person);
+        androidx.appcompat.widget.SwitchCompat swUnknownAlert = findViewById(R.id.sw_unknown_alert);
         androidx.appcompat.widget.SwitchCompat swFollowMotherOnly =
                 findViewById(R.id.sw_follow_mother_only);
 
@@ -121,6 +124,19 @@ public class SettingsActivity extends AppCompatActivity {
                 status = "Aucune référence enregistrée.";
             }
             tvMotherStatus.setText(status);
+            // v6.17 : personnes connues (maman + autres)
+            java.util.List<String> names = store.knownPeopleNames();
+            StringBuilder people = new StringBuilder();
+            for (String n : names) {
+                if (people.length() > 0) people.append(", ");
+                people.append(n);
+            }
+            tvPeopleStatus.setText(people.length() == 0
+                    ? "Personnes connues : aucune — ajoute ta mère puis ta famille."
+                    : "Personnes connues : " + people + " ✓");
+            btnAddPerson.setEnabled(consent);
+            swUnknownAlert.setChecked(store.unknownAlertEnabled());
+            swUnknownAlert.setEnabled(!names.isEmpty());
             swFollowMotherOnly.setChecked(store.followMotherOnly());
             swFollowMotherOnly.setEnabled(hasRef && store.autoTrackEnabled());
         };
@@ -155,6 +171,72 @@ public class SettingsActivity extends AppCompatActivity {
             } catch (Throwable t) {
                 toast("Impossible d’ouvrir la galerie : " + t);
             }
+        });
+        // v6.17 : ajouter une PERSONNE connue (fils, frère…) par photo.
+        btnAddPerson.setOnClickListener(v -> {
+            if (!store.motherConsent()) {
+                toast("Coche d’abord l’accord (il couvre tout le visage analysé).");
+                return;
+            }
+            android.content.Intent pick = new android.content.Intent(
+                    android.content.Intent.ACTION_GET_CONTENT);
+            pick.setType("image/*");
+            try {
+                startActivityForResult(
+                        android.content.Intent.createChooser(pick, "Choisis une photo nette de la personne"),
+                        556);
+            } catch (Throwable t) {
+                toast("Impossible d’ouvrir la galerie : " + t);
+            }
+        });
+        // v6.17 : gérer (renommer/supprimer) les personnes connues.
+        android.widget.Button btnManagePeople = findViewById(R.id.btn_manage_people);
+        btnManagePeople.setOnClickListener(v -> {
+            java.util.List<String> names = store.knownPeopleNames();
+            if (names.isEmpty()) {
+                toast("Aucune personne enregistrée — ajoute d’abord une photo.");
+                return;
+            }
+            String[] arr = names.toArray(new String[0]);
+            new android.app.AlertDialog.Builder(this)
+                    .setTitle("Personnes connues — appuie pour gérer")
+                    .setItems(arr, (dg, which) -> {
+                        String who = arr[which];
+                        if ("maman".equalsIgnoreCase(who)) {
+                            toast("❤️ Maman est l’objectif du suivi — elle ne se renomme pas.");
+                            return;
+                        }
+                        new android.app.AlertDialog.Builder(this)
+                                .setTitle(who)
+                                .setItems(new String[]{"✏️ Renommer", "🗑 Supprimer"}, (d2, w2) -> {
+                                    if (w2 == 0) {
+                                        android.widget.EditText et = new android.widget.EditText(this);
+                                        et.setHint("nouveau nom (ex : Ayoub Mned mon fils)");
+                                        new android.app.AlertDialog.Builder(this)
+                                                .setTitle("Renommer " + who)
+                                                .setView(et)
+                                                .setPositiveButton("OK", (d3, w3) -> {
+                                                    store.renameKnownPerson(who, et.getText().toString());
+                                                    refreshMotherUi.run();
+                                                    toast("Renommé ✓");
+                                                })
+                                                .setNegativeButton("Annuler", null)
+                                                .show();
+                                    } else {
+                                        store.removeKnownPerson(who);
+                                        refreshMotherUi.run();
+                                        toast(who + " supprimé(e) ✓");
+                                    }
+                                })
+                                .show();
+                    })
+                    .show();
+        });
+        swUnknownAlert.setOnCheckedChangeListener((btn, on) -> {
+            store.setUnknownAlertEnabled(on);
+            toast(on
+                    ? "Alerte inconnu activée : tu seras notifié si un visage inconnu apparaît."
+                    : "Alerte inconnu désactivée.");
         });
         swFollowMotherOnly.setOnCheckedChangeListener((btn, on) -> {
             if (on && !store.hasMotherReference()) {
@@ -270,7 +352,9 @@ public class SettingsActivity extends AppCompatActivity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, android.content.Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode != 555 || resultCode != RESULT_OK || data == null) return;
+        if (resultCode != RESULT_OK || data == null) return;
+        if (requestCode != 555 && requestCode != 556) return;
+        boolean forPerson = requestCode == 556;
         try {
             android.net.Uri uri = data.getData();
             if (uri == null) { toast("Aucune photo choisie"); return; }
@@ -330,6 +414,23 @@ public class SettingsActivity extends AppCompatActivity {
                 float[] vector = emb.embed(photo, best);
                 if (vector == null) {
                     toast("Visage trop petit sur cette photo — essaie une photo plus rapprochée.");
+                } else if (forPerson) {
+                    // v6.17 : demande le NOM de la personne (fils, frère…).
+                    final float[] vec = vector;
+                    new android.app.AlertDialog.Builder(this)
+                            .setTitle("Nom de la personne")
+                            .setView(new android.widget.EditText(this) {{ setHint("ex : fils"); }})
+                            .setPositiveButton("Enregistrer", (dg, w) -> {
+                                android.widget.EditText et = (android.widget.EditText) ((android.app.AlertDialog) dg)
+                                        .findViewById(android.R.id.edit);
+                                String nom = et != null ? et.getText().toString().trim() : "";
+                                if (nom.isEmpty()) { toast("Nom requis"); return; }
+                                store.addKnownPerson(nom, vec);
+                                refreshMotherUi.run();
+                                toast("✅ « " + nom + " » enregistré(e) — l’IA le/la reconnaîtra");
+                            })
+                            .setNegativeButton("Annuler", null)
+                            .show();
                 } else {
                     store.addMotherReference(vector);
                     refreshMotherUi.run();

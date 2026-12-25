@@ -99,6 +99,64 @@ final class WakeAlerter {
         }
     }
 
+    /** Notification locale « personne inconnue » (téléphone passerelle). */
+    static void notifyUnknown(Context context, String cameraName) {
+        try {
+            NotificationManager nm =
+                    (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (Build.VERSION.SDK_INT >= 26) {
+                nm.createNotificationChannel(new NotificationChannel(CHANNEL_ID,
+                        "Réveil de maman", NotificationManager.IMPORTANCE_HIGH));
+            }
+            Notification.Builder b = (Build.VERSION.SDK_INT >= 26)
+                    ? new Notification.Builder(context, CHANNEL_ID)
+                    : new Notification.Builder(context);
+            b.setSmallIcon(android.R.drawable.ic_dialog_alert)
+                    .setContentTitle("Personne inconnue détectée")
+                    .setContentText("Visage non reconnu — caméra " + cameraName
+                            + " — " + heure())
+                    .setAutoCancel(true);
+            nm.notify(2002, b.build());
+            Log.i(TAG, "Notification locale inconnu (caméra " + cameraName + ")");
+        } catch (Throwable t) {
+            Log.w(TAG, "Notification locale impossible : " + t);
+        }
+    }
+
+    /** Push ntfy « personne inconnue » vers le téléphone de la famille. */
+    static void pushUnknown(String url, String cameraName) {
+        if (url == null || url.trim().isEmpty()) return;
+        try {
+            String base = url.trim();
+            if (!base.startsWith("http")) base = "https://" + base;
+            if (okhttp3.HttpUrl.parse(base) == null) {
+                Log.w(TAG, "URL ntfy invalide : " + base);
+                return;
+            }
+            String heure = heure();
+            String body = "Une personne inconnue est visible\nCaméra : "
+                    + cameraName + "\nHeure : " + heure;
+            Request req = new Request.Builder()
+                    .url(base)
+                    .addHeader("Title", "Personne inconnue detectee")
+                    .addHeader("Priority", "high")
+                    .addHeader("Tags", "warning")
+                    .post(RequestBody.create(body, TEXT))
+                    .build();
+            CLIENT.newCall(req).enqueue(new okhttp3.Callback() {
+                @Override public void onFailure(okhttp3.Call call, java.io.IOException e) {
+                    Log.w(TAG, "Push ntfy échoué : " + e);
+                }
+                @Override public void onResponse(okhttp3.Call call, Response response) {
+                    Log.i(TAG, "Push ntfy : HTTP " + response.code());
+                    response.close();
+                }
+            });
+        } catch (Throwable t) {
+            Log.w(TAG, "Push ntfy impossible : " + t);
+        }
+    }
+
     private static String heure() {
         return new SimpleDateFormat("HH:mm", Locale.FRANCE).format(new Date());
     }

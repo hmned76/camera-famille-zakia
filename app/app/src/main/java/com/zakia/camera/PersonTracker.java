@@ -229,7 +229,8 @@ public final class PersonTracker implements AutoCloseable {
         float faceScore;
         boolean faceEstimated; // zone de tête estimée (pas un vrai visage détecté)
         float[] embedding;  // null si MobileFaceNet indisponible
-        float cosine;       // similarité avec la référence (si ref et visage)
+        float cosine;       // similarité avec la référence la plus proche
+        String personName;  // nom de la personne reconnue (v6.17) ou null = inconnu
         float area;
     }
 
@@ -308,20 +309,30 @@ public final class PersonTracker implements AutoCloseable {
                 }
             }
 
-            // Empreintes + comparaison avec les références de maman.
+            // Empreintes + identification MULTI-PERSONNES (v6.17) : chaque
+            // visage est comparé à TOUTES les personnes connues (maman en
+            // premier, puis fils, frères… ajoutés via Réglages).
             boolean followOnly = store.followMotherOnly();
             java.util.List<float[]> refs = store.motherReferences();
             boolean enrollActive = isEnrollWindowActive();
+            java.util.List<Object[]> people = store.knownPeopleAll();
             if (faceEmbedding != null && faceEmbedding.isReady()) {
                 for (Candidate c : candidates) {
                     if (c.faceBox == null) continue;
                     RectF cropBox = new RectF(c.faceBox);
                     cropBox.inset(-c.faceBox.width() * 0.10f, -c.faceBox.height() * 0.10f);
                     c.embedding = faceEmbedding.embed(currentFrame, cropBox);
-                    if (c.embedding != null && !refs.isEmpty()) {
-                        for (float[] r : refs) {
-                            c.cosine = Math.max(c.cosine,
-                                    FaceEmbedding.similarity(c.embedding, r));
+                    if (c.embedding != null && !people.isEmpty()) {
+                        c.personName = null;
+                        c.cosine = -1f;
+                        for (Object[] p : people) {
+                            String pname = (String) p[0];
+                            @SuppressWarnings("unchecked")
+                            java.util.List<float[]> prefs = (java.util.List<float[]>) p[1];
+                            for (float[] r : prefs) {
+                                float sim = FaceEmbedding.similarity(c.embedding, r);
+                                if (sim > c.cosine) { c.cosine = sim; c.personName = pname; }
+                            }
                         }
                     }
                 }
@@ -337,12 +348,21 @@ public final class PersonTracker implements AutoCloseable {
 
             Candidate chosen = null;
             String via = null;
+            Candidate unknownHere = null;
             if (followOnly && !refs.isEmpty() && !candidates.isEmpty()) {
-                // 1) Un visage correspond à maman → on la suit.
+                // 1) Un visage correspond à une personne connue ; on suit maman.
                 Candidate mother = null;
                 for (Candidate c : candidates) {
-                    if (c.embedding != null && c.cosine >= MOTHER_MATCH_THRESHOLD) {
-                        if (mother == null || c.cosine > mother.cosine) mother = c;
+                    if (c.embedding == null) continue;
+                    if (c.personName != null && c.cosine >= MOTHER_MATCH_THRESHOLD) {
+                        if ("maman".equals(c.personName)) {
+                            if (mother == null || c.cosine > mother.cosine) mother = c;
+                        }
+                        continue; // personne connue (fils…) : pas d'alerte
+                    }
+                    if (c.personScore >= 0.45f) {
+                        // Visage présent mais inconnu de la famille → alerte.
+                        if (unknownHere == null || c.cosine > unknownHere.cosine) unknownHere = c;
                     }
                 }
                 if (mother != null) {
@@ -361,10 +381,14 @@ public final class PersonTracker implements AutoCloseable {
                     } else {
                         logThrottled("Visage de maman non visible → suivi en pause", 6000);
                     }
-                } else {
-                    // 3) Des visages sont visibles mais aucun ne correspond.
+                } else if (unknownHere != null) {
+                    // 3) Une personne INCONNUE est visible → alerte (v6.17).
                     logThrottled(String.format(java.util.Locale.US,
-                            "Visage non reconnu (meilleur cos=%.2f) → ignoré", bestCosine(candidates)), 6000);
+                            "Personne inconnue détectée (cos max famille=%.2f) → alerte",
+                            unknownHere.cosine), 30000);
+                    fireUnknownAlert(nowMs);
+                } else {
+                    logThrottled("Visage de maman non visible → suivi en pause", 6000);
                 }
             } else {
                 // Suivi génrique : la personne la mieux détectée.
@@ -382,7 +406,8 @@ public final class PersonTracker implements AutoCloseable {
             // après une longue absence (30 min) — peu importe la caméra.
             boolean motherMatchedHere = false;
             for (Candidate c : candidates) {
-                if (c.embedding != null && c.cosine >= MOTHER_MATCH_THRESHOLD) {
+                if (c.embedding != null && "maman".equals(c.personName)
+                        && c.cosine >= MOTHER_MATCH_THRESHOLD) {
                     motherMatchedHere = true;
                     break;
                 }
@@ -450,6 +475,17 @@ public final class PersonTracker implements AutoCloseable {
         for (Candidate c : candidates) best = Math.max(best, c.cosine);
         return best;
     }
+
+    private void fireUnknownAlert(long nowMs) {
+        if (!store.unknownAlertEnabled()) return;
+        if (nowMs - lastUnknownAlertGlobal < 10 * 60 * 1000L) return; // max 1 / 10 min
+        lastUnknownAlertGlobal = nowMs;
+        Log.i(TAG, "Alerte personne inconnue (caméra " + cameraLabel + ")");
+        WakeAlerter.notifyUnknown(appContext, cameraLabel);
+        WakeAlerter.pushUnknown(store.ntfyUrl(), cameraLabel);
+    }
+
+    private static volatile long lastUnknownAlertGlobal = 0;
 
     private void logThrottled(String msg, long intervalMs) {
         long now = SystemClock.uptimeMillis();

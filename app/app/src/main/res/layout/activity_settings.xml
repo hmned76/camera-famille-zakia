@@ -201,6 +201,37 @@
             android:textColor="#C9D2E8"
             android:text="Aucune référence enregistrée." />
 
+        <TextView
+            android:id="@+id/tv_people_status"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:textSize="12sp"
+            android:textColor="#E6EBF5"
+            android:text="Personnes connues : maman" />
+
+        <Button
+            android:id="@+id/btn_add_person"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:text="＋ Ajouter une personne connue (photo)" />
+
+        <Button
+            android:id="@+id/btn_manage_people"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:text="📝 Gérer (renommer / supprimer)" />
+
+        <androidx.appcompat.widget.SwitchCompat
+            android:id="@+id/sw_unknown_alert"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:textColor="#E6EBF5"
+            android:text="🚨 Me notifier si une personne INCONNUE apparaît" />
+
         <androidx.appcompat.widget.SwitchCompat
             android:id="@+id/sw_follow_mother_only"
             android:layout_width="match_parent"

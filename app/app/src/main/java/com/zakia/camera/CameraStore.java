@@ -2,6 +2,7 @@ package com.zakia.camera;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.util.Log;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -215,6 +216,138 @@ public class CameraStore {
     public boolean followMotherOnly() { return prefs.getBoolean("follow_mother_only", false); }
     public void setFollowMotherOnly(boolean on) {
         prefs.edit().putBoolean("follow_mother_only", on).apply();
+    }
+
+    // --- v6.17 : personnes connues (fils, frères…) + alerte inconnu ---
+    /** Liste des personnes connues AUTRES que maman : JSON [{name, refs:[[...]]}]. */
+    private java.util.List<Object[]> readKnownPeopleExtra() {
+        java.util.List<Object[]> out = new java.util.ArrayList<>();
+        String json = prefs.getString("known_people", null);
+        if (json == null) return out;
+        try {
+            org.json.JSONArray arr = new org.json.JSONArray(json);
+            for (int i = 0; i < arr.length(); i++) {
+                org.json.JSONObject o = arr.getJSONObject(i);
+                String name = o.optString("name", "");
+                org.json.JSONArray rArr = o.optJSONArray("refs");
+                if (name.isEmpty() || rArr == null) continue;
+                java.util.List<float[]> refs = new java.util.ArrayList<>();
+                for (int j = 0; j < rArr.length() && j < 5; j++) {
+                    org.json.JSONArray e = rArr.getJSONArray(j);
+                    if (e.length() != 192) continue;
+                    float[] emb = new float[192];
+                    for (int k = 0; k < 192; k++) emb[k] = (float) e.getDouble(k);
+                    refs.add(emb);
+                }
+                if (!refs.isEmpty()) out.add(new Object[]{name, refs});
+            }
+        } catch (Throwable ignored) { }
+        return out;
+    }
+
+    /** Toutes les personnes connues : maman en premier (références du direct),
+     *  puis les autres (fils, frères…). */
+    public java.util.List<Object[]> knownPeopleAll() {
+        java.util.List<Object[]> out = new java.util.ArrayList<>();
+        if (!motherReferences().isEmpty()) {
+            out.add(new Object[]{"maman", motherReferences()});
+        }
+        out.addAll(readKnownPeopleExtra());
+        return out;
+    }
+
+    /** Ajoute (ou enrichit) une personne connue avec une empreinte. */
+    public void addKnownPerson(String name, float[] emb) {
+        if (name == null || name.trim().isEmpty() || emb == null) return;
+        try {
+            String clean = name.trim();
+            if ("maman".equalsIgnoreCase(clean)) {
+                addMotherReference(emb); // maman vit dans mother_refs
+                return;
+            }
+            java.util.List<Object[]> extras = readKnownPeopleExtra();
+            for (Object[] p : extras) {
+                if (clean.equalsIgnoreCase((String) p[0])) {
+                    java.util.List<float[]> refs = (java.util.List<float[]>) p[1];
+                    if (refs.size() < 5) refs.add(emb);
+                    p[1] = refs;
+                    saveKnownPeopleExtra(extras);
+                    return;
+                }
+            }
+            java.util.List<float[]> refs = new java.util.ArrayList<>();
+            refs.add(emb);
+            extras.add(new Object[]{clean, refs});
+            saveKnownPeopleExtra(extras);
+        } catch (Throwable t) {
+            Log.w("CameraStore", "Ajout personne connue impossible : " + t);
+        }
+    }
+
+    private void saveKnownPeopleExtra(java.util.List<Object[]> extras) throws org.json.JSONException {
+        org.json.JSONArray arr = new org.json.JSONArray();
+        for (Object[] p : extras) {
+            org.json.JSONObject o = new org.json.JSONObject();
+            o.put("name", (String) p[0]);
+            org.json.JSONArray rArr = new org.json.JSONArray();
+            for (float[] e : (java.util.List<float[]>) p[1]) {
+                org.json.JSONArray a = new org.json.JSONArray();
+                for (float v : e) a.put(v);
+                rArr.put(a);
+            }
+            o.put("refs", rArr);
+            arr.put(o);
+        }
+        prefs.edit().putString("known_people", arr.toString()).apply();
+    }
+
+    /** Noms des personnes connues (pour l'affichage Réglages). */
+    public java.util.List<String> knownPeopleNames() {
+        java.util.List<String> out = new java.util.ArrayList<>();
+        if (!motherReferences().isEmpty()) out.add("maman");
+        for (Object[] p : readKnownPeopleExtra()) out.add((String) p[0]);
+        return out;
+    }
+
+    /** Renomme une personne connue (maman garde son nom d'objectif). */
+    public void renameKnownPerson(String oldName, String newName) {
+        if (oldName == null || newName == null) return;
+        String clean = newName.trim();
+        if (clean.isEmpty()) return;
+        if ("maman".equalsIgnoreCase(oldName)) return; // l'objectif ne change pas
+        try {
+            java.util.List<Object[]> extras = readKnownPeopleExtra();
+            for (Object[] p : extras) {
+                if (oldName.equalsIgnoreCase((String) p[0])) {
+                    p[0] = clean;
+                    saveKnownPeopleExtra(extras);
+                    return;
+                }
+            }
+        } catch (Throwable t) {
+            Log.w("CameraStore", "Renommage impossible : " + t);
+        }
+    }
+
+    /** Supprime une personne connue (maman reste toujours). */
+    public void removeKnownPerson(String name) {
+        if (name == null || "maman".equalsIgnoreCase(name)) return;
+        try {
+            java.util.List<Object[]> extras = readKnownPeopleExtra();
+            java.util.List<Object[]> out = new java.util.ArrayList<>();
+            for (Object[] p : extras) {
+                if (!name.equalsIgnoreCase((String) p[0])) out.add(p);
+            }
+            saveKnownPeopleExtra(out);
+        } catch (Throwable t) {
+            Log.w("CameraStore", "Suppression impossible : " + t);
+        }
+    }
+
+    /** Me notifier si une personne INCONNUE apparaît. */
+    public boolean unknownAlertEnabled() { return prefs.getBoolean("unknown_alert_enabled", false); }
+    public void setUnknownAlertEnabled(boolean on) {
+        prefs.edit().putBoolean("unknown_alert_enabled", on).apply();
     }
 
     // --- Alerte réveil de maman ---
