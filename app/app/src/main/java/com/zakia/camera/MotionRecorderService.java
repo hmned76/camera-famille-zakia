@@ -367,7 +367,7 @@ public class MotionRecorderService extends Service {
     private boolean shouldFeedIa(Watch w, long now) {
         if (store == null || !store.autoTrackEnabled()) return false;
         boolean motionRecent = now - w.lastMotionAt < 3000;
-        long min = motionRecent ? 650 : 5000;
+        long min = motionRecent ? 500 : 5000;
         return now - w.lastPersonFrameAt >= min;
     }
 
@@ -583,7 +583,7 @@ public class MotionRecorderService extends Service {
             }
             return;
         }
-        if (now - w.lastPersonPtzAt < 1000) return;
+        if (now - w.lastPersonPtzAt < 600) return;
         // Garde anti-impulsions inutiles : si 3 impulsions consécutives du même
         // sens ne rapprochent pas la visée du centre (caméra en butée ou
         // commande sans effet), on suspend ce suivi 15 s au lieu de marteler
@@ -613,7 +613,7 @@ public class MotionRecorderService extends Service {
             vertDir = -1;  // dans la bande → la verticale ne bouge pas
         }
 
-        boolean horizMatters = Math.abs(dx) >= 0.10f;
+        boolean horizMatters = Math.abs(dx) >= 0.08f;
         boolean vertMatters = vertErr > 0.02f;
         if (!horizMatters && !vertMatters) {
             w.futileCount = 0;
@@ -644,9 +644,9 @@ public class MotionRecorderService extends Service {
         w.lastPulsedErr = err;
 
         w.lastPersonPtzAt = now;
-        // Impulsion proportionnelle à l'erreur, plus tonique qu'au départ
-        // (demande utilisateur : suivre davantage une personne qui marche).
-        int ms = Math.round(Math.max(180, Math.min(340, err * 1200)));
+        // Impulsion proportionnelle, tonique (demande utilisateur : suivre
+        // VITE une personne qui marche) : jusqu'à 500 ms bornées + STOP.
+        int ms = Math.round(Math.max(200, Math.min(500, err * 1500)));
         CameraOps.ptzPulse(w.uid, w.streamSit, direction, ms);
         Log.i(TAG, "Suivi personne « " + w.name + " » visée=("
                 + String.format(Locale.US, "%.2f,%.2f", x, y)

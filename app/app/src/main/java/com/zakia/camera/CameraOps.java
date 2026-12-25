@@ -83,7 +83,7 @@ public final class CameraOps {
      */
     public static void ptzPulse(String uid, int sit, int direction, int durationMs) {
         if (uid == null || sit < 0 || direction < 0 || direction > 3) return;
-        final int boundedMs = Math.max(150, Math.min(350, durationMs));
+        final int boundedMs = Math.max(150, Math.min(500, durationMs));
         PTZ_QUEUE.execute(() -> {
             try {
                 sendPtzNow(uid, sit, 0, direction, 0);
