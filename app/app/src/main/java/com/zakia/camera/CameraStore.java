@@ -357,7 +357,7 @@ public class CameraStore {
         prefs.edit().putBoolean("doorbell_bridge_enabled", on).apply();
     }
     /** Mot-clé du paquet de l'app de sonnette (ex : « lemo »). */
-    public String doorbellPackageFilter() { return prefs.getString("doorbell_pkg_filter", "lemo"); }
+    public String doorbellPackageFilter() { return prefs.getString("doorbell_pkg_filter", "fchan"); }
     public void setDoorbellPackageFilter(String f) {
         prefs.edit().putString("doorbell_pkg_filter", f == null ? "" : f.trim()).apply();
     }

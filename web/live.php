@@ -288,7 +288,7 @@ function setPhoneState(online) {
     el.classList.toggle('offline', online === false);
     el.textContent = online === true
       ? '✅ Téléphone connecté — les commandes sont actives.'
-      : '⚠️ App non à jour sur le téléphone : installe l’APK v6.18 (lien sur l’accueil). '
+      : '⚠️ App non à jour sur le téléphone : installe l’APK v6.18.1 (lien sur l’accueil). '
         + 'Les boutons Lampe / Position / Parler sont désactivés tant que l’app n’est pas ouverte.';
   }
   document.querySelectorAll('.needs-phone').forEach(b => b.classList.toggle('off', online === false));
@@ -542,7 +542,7 @@ async function startTalk(ev) {
   if (ev) ev.preventDefault();
   if (talkRec) return;
   if (phoneOnline === false) {
-    cmdStatus('⚠️ Installe l’APK v6.18 sur le téléphone pour pouvoir parler.');
+    cmdStatus('⚠️ Installe l’APK v6.18.1 sur le téléphone pour pouvoir parler.');
     return;
   }
   const btn = document.getElementById('btnTalk');
