@@ -367,7 +367,7 @@ public class MotionRecorderService extends Service {
     private boolean shouldFeedIa(Watch w, long now) {
         if (store == null || !store.autoTrackEnabled()) return false;
         boolean motionRecent = now - w.lastMotionAt < 3000;
-        long min = motionRecent ? 500 : 5000;
+        long min = motionRecent ? 300 : 5000;
         return now - w.lastPersonFrameAt >= min;
     }
 
@@ -583,7 +583,7 @@ public class MotionRecorderService extends Service {
             }
             return;
         }
-        if (now - w.lastPersonPtzAt < 600) return;
+        if (now - w.lastPersonPtzAt < 400) return;
         // Garde anti-impulsions inutiles : si 3 impulsions consécutives du même
         // sens ne rapprochent pas la visée du centre (caméra en butée ou
         // commande sans effet), on suspend ce suivi 15 s au lieu de marteler
